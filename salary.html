@@ -744,7 +744,11 @@ async function saveRow(r){
   const body={salary_month:MONTH,amount:r.amount,paid_amount:r.paid,payment_date:r.paid>0?(r.date?String(r.date).slice(0,10):today()):null,payment_method:r.method||"Cash"};
   let res;
   if(r.rec)res=await sb.from(TBL()).update(body).eq("id",r.rec.id).select();
-  else res=await sb.from(TBL()).insert(Object.assign({[COL()]:Number(r.pid)},body)).select();
+  else{
+    let me="Admin";try{if((sessionStorage.getItem("madrasa_login_role")||"")==="teacher"){me=(JSON.parse(sessionStorage.getItem("madrasa_teacher_login")||"{}").name)||"শিক্ষক"}}catch(e){}
+    res=await sb.from(TBL()).insert(Object.assign({[COL()]:Number(r.pid),created_by:me},body)).select();
+    if(res.error&&/created_by/i.test(res.error.message||""))res=await sb.from(TBL()).insert(Object.assign({[COL()]:Number(r.pid)},body)).select();
+  }
   if(res.error)return {ok:false,msg:res.error.message};
   const row=(res.data||[])[0];if(row){r.rec=row;r.date=row.payment_date}
   DIRTY.delete(r.pid);r.prefilled=false;return {ok:true};

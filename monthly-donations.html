@@ -486,7 +486,7 @@ V192c0-77.4-55-142-128-156.8V32c0-17.7-14.3-32-32-32m-62 464c7.1 27.6 32.2 48 62
 .sb .fsearch{margin-bottom:6px}
 .sb input[type=checkbox]{width:auto}
 .st-chip{font-size:12px;padding:3px 10px;border-radius:999px;color:#fff;white-space:nowrap;display:inline-block}
-.st-chip.on{background:#2e9b6f}.st-chip.pa{background:#e08a00}.st-chip.of{background:#9aa8a1}
+.st-chip.rd{background:#d9534f}.st-chip.on{background:#2e9b6f}.st-chip.pa{background:#e08a00}.st-chip.of{background:#9aa8a1}
 .rb.w{background:#25d366}.rb.b{background:#1f5fbf}
 td small{color:#6b7c74}
 .n{text-align:end}
@@ -618,6 +618,7 @@ function pager(o){ /* o: {rows:()=>[], render:(rows,startIdx)=>html, tbody, info
 }
 const TX={"title": ["মাসিক দাতা অনুদান", "Monthly Donor Collections", "تحصيل التبرعات الشهرية"], "sub": ["মাস ধরে সব মাসিক দাতার অনুদান এক পাতায় — আদায়, বাকি, রসিদ ও WhatsApp রিমাইন্ডার।", "All monthly donors on one sheet — collected, due, receipts and WhatsApp reminders.", "كل المتبرعين الشهريين في صفحة واحدة — المحصّل والمتبقي والإيصالات وتذكير واتساب."], "printRep": ["🖨 মাসিক তালিকা", "🖨 Monthly report", "🖨 تقرير الشهر"], "thisMonth": ["এই মাস", "This month", "هذا الشهر"], "kExp": ["প্রত্যাশিত", "Expected", "المتوقع"], "kCol": ["আদায়", "Collected", "المحصّل"], "kDue": ["বাকি", "Due", "المتبقي"], "kDon": ["পরিশোধকারী দাতা", "Donors paid", "المتبرعون الدافعون"], "searchPh": ["দাতার নাম / ফোন", "Donor name / phone", "اسم المتبرع / الهاتف"], "f_all": ["সব", "All", "الكل"], "f_due": ["বাকি", "Due", "متبقي"], "f_part": ["আংশিক", "Partial", "جزئي"], "f_paid": ["আদায়", "Paid", "مدفوع"], "s_paid": ["আদায়", "Paid", "مدفوع"], "s_part": ["আংশিক", "Partial", "جزئي"], "s_due": ["বাকি", "Due", "متبقي"], "lAmt": ["প্রত্যাশিত", "Expected", "المتوقع"], "lPaid": ["আদায়", "Paid", "المدفوع"], "lMethod": ["মাধ্যম", "Method", "الطريقة"], "lDue": ["বাকি", "Due", "المتبقي"], "payFull": ["পূর্ণ আদায়", "Pay full", "دفع كامل"], "saveB": ["সেভ", "Save", "حفظ"], "rcpt": ["রসিদ", "Receipt", "إيصال"], "remind": ["WhatsApp", "WhatsApp", "واتساب"], "saveAll": ["সব সেভ করুন", "Save all", "حفظ الكل"], "changed": ["পরিবর্তিত", "changed", "تغيير"], "empty": ["এই মাসে কোনো সক্রিয় মাসিক দাতা নেই", "No active monthly donors this month", "لا يوجد متبرعون شهريون نشطون هذا الشهر"], "failed2": ["সংরক্ষণ হয়নি", "Could not save", "تعذّر الحفظ"], "badPaid": ["আদায় প্রত্যাশিতের চেয়ে বেশি হতে পারে না", "Paid cannot exceed expected", "لا يمكن أن يتجاوز المدفوع المتوقع"], "needAmt": ["টাকার পরিমাণ দিন", "Enter the amount", "أدخل المبلغ"], "chartT": ["গত ১২ মাসের আদায়", "Last 12 months", "آخر ١٢ شهراً"], "rTitle": ["মাসিক অনুদান রসিদ", "Monthly Donation Receipt", "إيصال التبرع الشهري"], "rNo": ["রসিদ নং", "Receipt No.", "رقم الإيصال"], "rMonth": ["মাস", "Month", "الشهر"], "rDonor": ["দাতা", "Donor", "المتبرع"], "rPhone": ["মোবাইল", "Mobile", "الجوال"], "rExp": ["প্রত্যাশিত", "Expected", "المتوقع"], "rPaid": ["গৃহীত টাকা", "Amount received", "المبلغ المستلم"], "rDue": ["বাকি", "Due", "المتبقي"], "rDate": ["তারিখ", "Date", "التاريخ"], "rMethod": ["পেমেন্ট মাধ্যম", "Payment method", "طريقة الدفع"], "rStamp": ["গৃহীত", "RECEIVED", "تم الاستلام"], "rSigD": ["দাতা", "Donor", "المتبرع"], "rSigR": ["গ্রহণকারী", "Received by", "المستلم"], "rDua": ["আল্লাহ আপনার অনুদান কবুল করুন ও উত্তম প্রতিদান দিন। আমিন।", "May Allah accept your donation and reward you abundantly. Ameen.", "تقبّل الله منكم وجزاكم خيراً. آمين."], "repT": ["মাসিক অনুদান তালিকা", "Monthly Collection Report", "كشف التبرعات الشهرية"], "rSl": ["ক্রম", "No.", "م"], "rStatus": ["অবস্থা", "Status", "الحالة"]};
 
+for(const k in SHELL_TX)if(!(k in TX))TX[k]=SHELL_TX[k];
 /* ================= CRUD ENGINE ================= */
 const ROLE=(sessionStorage.getItem("madrasa_login_role")||"").toLowerCase(),IS_ADMIN=ROLE==="admin";
 let ME="Admin";try{if(ROLE==="teacher"){const x=JSON.parse(sessionStorage.getItem("madrasa_teacher_login")||"{}");ME=x.name||"শিক্ষক"}}catch(e){}
@@ -752,7 +753,6 @@ $("bRep").onclick=()=>{
    ROWS.map((r,i)=>'<tr><td>'+fmtN(i+1)+'</td><td>'+esc(r.d.name||"—")+'</td><td class="n">'+esc(money(r.amount))+'</td><td class="n">'+esc(money(r.paid))+'</td><td class="n">'+esc(money(Math.max(0,r.amount-r.paid)))+'</td><td>'+esc(t(SLABEL[status(r)]))+'</td></tr>').join("")+
    '</tbody><tfoot><tr><td colspan="2">'+esc(t("total"))+'</td><td class="n">'+esc(money(T))+'</td><td class="n">'+esc(money(P))+'</td><td class="n">'+esc(money(Math.max(0,T-P)))+'</td><td></td></tr></tfoot></table>');
 };
-for(const k in SHELL_TX)if(!(k in TX))TX[k]=SHELL_TX[k];
 $("bCsv").onclick=()=>{
   const rows=[[t("rSl"),t("rDonor"),t("rPhone"),t("rMonth"),t("lAmt"),t("lPaid"),t("lDue"),t("rStatus"),t("lMethod")]];
   ROWS.forEach((r,i)=>rows.push([i+1,r.d.name||"",r.d.phone||"",MONTH,r.amount,r.paid,Math.max(0,r.amount-r.paid),t(SLABEL[status(r)]),mLabel(r.method)]));

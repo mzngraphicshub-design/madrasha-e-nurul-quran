@@ -884,6 +884,16 @@ Loading...
 
 
 <script>
+/* ইউজার-ভিত্তিক রিপোর্টের জন্য: কে এন্ট্রি করেছে (created_by). কলাম না থাকলে আগের মতোই সেভ হবে */
+async function mnqIns(c,tb,rec,single){
+  let me="Admin";
+  try{ if((sessionStorage.getItem("madrasa_login_role")||"")==="teacher"){ const t=JSON.parse(sessionStorage.getItem("madrasa_teacher_login")||"{}"); me=t.name||"শিক্ষক"; } }catch(e){}
+  const run = async r => { let q=c.from(tb).insert(single?[r]:r).select(); if(single) q=q.single(); return await q; };
+  let res = await run(Object.assign({},rec,{created_by:me}));
+  if(res.error && /created_by/i.test(res.error.message||"")) res = await run(rec);
+  return res;
+}
+
 
 /* =====================================================
    SUPABASE CONFIG
@@ -1692,14 +1702,7 @@ document.getElementById(
 
             else{
 
-                result =
-                    await db
-
-                    .from("incomes")
-
-                    .insert(record)
-
-                    .select();
+                result = await mnqIns(db,"incomes",record,false);
 
             }
 
