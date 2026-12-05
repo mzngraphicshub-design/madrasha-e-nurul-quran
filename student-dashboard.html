@@ -4929,6 +4929,30 @@ async function loadHomework(){
     box.innerHTML = html;
 }
 
+
+/* =====================================================
+   PORTAL SETTINGS (অ্যাডমিনের "অভিভাবক/শিক্ষার্থী তথ্য সেটিংস")
+===================================================== */
+async function applyPortalSettings(){
+    try{
+        const r = await db.from("app_settings").select("value").eq("key","student_portal").limit(1);
+        const v = r.data && r.data[0] && r.data[0].value;
+        if(!v) return;
+        const map = {show_results:"results",show_attendance:"attendance",show_fees:"fees",show_homework:"homework",show_notices:"notices"};
+        Object.keys(map).forEach(k=>{
+            if(v[k] === false){
+                document.querySelectorAll('[data-page="'+map[k]+'"]').forEach(e=>e.style.display="none");
+                const sec = document.getElementById(map[k]); if(sec) sec.style.display="none";
+            }
+        });
+        if(v.allow_login === false){
+            alert("অভিভাবক/শিক্ষার্থী লগইন সাময়িকভাবে বন্ধ আছে। মাদরাসার সাথে যোগাযোগ করুন।");
+            try{ sessionStorage.clear(); }catch(e){}
+            location.href = "students-login.html";
+        }
+    }catch(e){}
+}
+
 async function loadAll(){
 
     if(!currentStudent)
@@ -4963,6 +4987,8 @@ async function loadAll(){
         loadNotices(),
 
         loadHomework(),
+
+        applyPortalSettings(),
 
         loadReports(),
 

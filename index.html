@@ -864,7 +864,21 @@ loadNotices();
 supabaseClient.channel("public-notices-index").on("postgres_changes",{ event:"*", schema:"public", table:"notices" }, function(){ loadNotices(); }).subscribe();
 const bn2en = v => String(v||"").replace(/[০-৯]/g, d => "০১২৩৪৫৬৭৮৯".indexOf(d)).trim();
 const bnN = n => { try{ return Number(n).toLocaleString(LOCALE(),{maximumFractionDigits:2}); }catch(e){ return n; } };
+let GRADING=null;
+async function loadGrading(){
+    if(GRADING!==null) return GRADING;
+    try{ const r=await supabaseClient.from("app_settings").select("value").eq("key","grading").limit(1);
+         GRADING=(r.data&&r.data[0]&&r.data[0].value)||false; }catch(e){ GRADING=false; }
+    return GRADING;
+}
 function resGrade(p,failed){
+    const g=GRADING;
+    if(g && Array.isArray(g.scale) && g.scale.length){   /* অ্যাডমিনের গ্রেডিং সেটিংস */
+        if(failed>0 && g.fail_any!==false) return g.fail_grade||"F";
+        const sc=g.scale.slice().sort((a,b)=>Number(b.min)-Number(a.min));
+        for(const x of sc){ if(p>=Number(x.min)) return x.grade; }
+        return g.fail_grade||"F";
+    }
     if(failed>0) return "F";
     if(p>=80) return "A+"; if(p>=70) return "A"; if(p>=60) return "A-";
     if(p>=50) return "B";  if(p>=40) return "C";  if(p>=33) return "D";
@@ -908,6 +922,7 @@ async function checkResult(){
             groups[key].at = Math.max(groups[key].at, r.published_at ? new Date(r.published_at).getTime() : 0);
         });
         const list = Object.values(groups).sort((a,b) => (b.at - a.at) || String(b.session).localeCompare(String(a.session)));
+        await loadGrading();
         RESULT_CTX = {st, cls, subj, list, cur:0};
         msg.innerHTML = "";
         renderResult();

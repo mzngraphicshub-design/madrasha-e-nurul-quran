@@ -991,7 +991,6 @@ tr:hover td{
 
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script>window.mnqPatchSupabase&&window.mnqPatchSupabase()</script>
 
 <script>
 
@@ -2483,6 +2482,18 @@ async function sendSMS(){
        ======================================================
     */
 
+
+    /* এসএমএস স্ট্যাটাসের জন্য: প্রতিটি পাঠানোর চেষ্টা sms_logs এ জমা হয় (Gateway না থাকায় অবস্থা "queued") */
+    try{
+        const __c = window.supabase.createClient("https://qavublwhqiqsgpcmfyft.supabase.co","sb_publishable_AKYAjFdlgz7r2IyjKk9GWA_-QDuDPKQ");
+        let __me = "Admin";
+        try{ if((sessionStorage.getItem("madrasa_login_role")||"")==="teacher"){ __me = (JSON.parse(sessionStorage.getItem("madrasa_teacher_login")||"{}").name)||"শিক্ষক"; } }catch(e){}
+        const __batch = "B" + Date.now();
+        __c.from("sms_logs").insert(validRecipients.map(r=>({
+            recipient: r.name || "", phone: r.phone, message: message,
+            status: "queued", batch_id: __batch, created_by: __me
+        }))).then(()=>{},()=>{});
+    }catch(e){}
 
     const status =
         document.getElementById(

@@ -387,6 +387,41 @@ async function showInvoice(v){
   '<table><thead><tr><th>'+esc(t("desc"))+'</th><th class="n">'+esc(t("due_"))+'</th><th class="n">'+esc(t("paid"))+'</th><th class="n">'+esc(t("left"))+'</th></tr></thead><tbody><tr><td>'+esc(fee.fee_month?(lang==="bn"?fee.fee_month+" "+t("feeOf"):lang==="ar"?t("feeOf")+" "+fee.fee_month:fee.fee_month+" "+t("feeOf")):t("fee"))+'</td><td class="n">'+fmt(amount)+'</td><td class="n">'+fmt(paid)+'</td><td class="n">'+fmt(due)+'</td></tr></tbody></table>'+
   '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px;flex-wrap:wrap;gap:8px"><div><b>'+esc(t("method"))+':</b> '+esc(fee.payment_method||"-")+'</div><span class="stamp'+(due>0?" due":"")+'">'+esc(due>0?t("stDue"):t("stPaid"))+'</span></div>'+
   '<div class="sig"><div>'+esc(t("sigG"))+'</div><div>'+esc(t("sigR"))+'</div></div></div>';
+  await applyDesign();
+}
+/* অ্যাডমিনের "ইনভয়েস ডিজাইন" ও "স্বাক্ষর" সেটিংস প্রয়োগ */
+let DESIGN=null;
+async function loadDesign(){
+  if(DESIGN)return DESIGN;
+  DESIGN={d:{},s:{}};
+  try{const r=await sb.from("app_settings").select("key,value").in("key",["invoice_design","signatures"]);
+    (r.data||[]).forEach(x=>{if(x.key==="invoice_design")DESIGN.d=x.value||{};if(x.key==="signatures")DESIGN.s=x.value||{}})}catch(e){}
+  return DESIGN;
+}
+async function applyDesign(){
+  const {d,s}=await loadDesign();if(!d||!Object.keys(d).length)return;
+  const inv=document.querySelector(".inv");if(!inv)return;
+  const ac=d.accent||"#0f5a40";
+  if(d.font_size==="small")inv.style.fontSize="13px";else if(d.font_size==="large")inv.style.fontSize="17px";
+  const hd=inv.querySelector(".hd");if(hd)hd.style.borderBottomColor=ac;
+  const h2=inv.querySelector(".hd h2");if(h2)h2.style.color=ac;
+  const sub=inv.querySelector(".hd small");if(sub&&d.subtitle_text)sub.textContent=d.subtitle_text;
+  const h3=inv.querySelector(".tt h3");if(h3&&d.title_text)h3.textContent=d.title_text;
+  const img=inv.querySelector(".hd img");if(img&&d.show_logo===false)img.style.display="none";
+  const st=inv.querySelector(".stamp");if(st){if(d.show_stamp===false)st.style.display="none";else if(!st.classList.contains("due")){st.style.borderColor=ac;st.style.color=ac}}
+  const sig=inv.querySelector(".sig");
+  if(sig){
+    if(d.show_signature===false)sig.style.display="none";
+    else{
+      const ds=sig.querySelectorAll("div");
+      if(d.sig_left&&ds[0])ds[0].textContent=d.sig_left;
+      if(d.sig_right&&ds[1])ds[1].textContent=d.sig_right;
+      const si=d.sig_from&&d.sig_from!=="none"&&s&&s[d.sig_from]&&s[d.sig_from].img;
+      if(si&&ds[1]){const label=ds[1].textContent;ds[1].innerHTML='<img src="'+esc(si)+'" alt="" style="max-height:48px;display:block;margin:-52px auto 4px">'+esc(label)}
+    }
+  }
+  if(d.footer_note||d.address){const f=document.createElement("div");f.style.cssText="margin-top:14px;border-top:1px dashed #bbb;padding-top:8px;font-size:.85em;color:#555;white-space:pre-line";f.textContent=[d.footer_note,d.address].filter(Boolean).join("\\n");inv.appendChild(f)}
+  if(d.paper==="a5"){const sy=document.createElement("style");sy.textContent="@media print{@page{size:A5;margin:10mm}}";document.head.appendChild(sy)}
 }
 applyLang();boot();
 
