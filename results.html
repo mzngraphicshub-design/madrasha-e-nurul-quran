@@ -203,7 +203,6 @@
       href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script>window.mnqPatchSupabase&&window.mnqPatchSupabase()</script>
 
 <style>
 :root{
@@ -3092,6 +3091,14 @@ function escapeHTML(value){
         .replace(/'/g,"&#039;");
 }
 
+/* সেশন মেলানো: "2026" = "2026-27" = "২০২৬" */
+function sessYear(v){
+    const x = String(v==null?"":v).replace(/[০-৯]/g,d=>"০১২৩৪৫৬৭৮৯".indexOf(d)).trim();
+    const m = x.match(/(19|20)\d{2}/);
+    return m ? m[0] : x;
+}
+function sameSession(a,b){ return sessYear(a) === sessYear(b); }
+
 function dbId(value){
 
     if(value === null || value === undefined){
@@ -3833,7 +3840,8 @@ async function loadStudents(){
 
         if(error) throw error;
 
-        currentStudents = (data || []).filter(student => {
+        const __raw = data || [];
+        currentStudents = __raw.filter(student => {
 
             if(
                 student.session === null ||
@@ -3843,10 +3851,33 @@ async function loadStudents(){
                 return true;
             }
 
-            return String(student.session) === String(session);
+            return sameSession(student.session, session);
 
         });
 
+        /* সেশন না মিললেও ক্লাসের শিক্ষার্থী দেখাও (যেমন প্লে ক্লাস) */
+        if(!currentStudents.length && __raw.length){
+            currentStudents = __raw.slice();
+            toast("এই সেশনের শিক্ষার্থী পাওয়া যায়নি — ক্লাসের সব শিক্ষার্থী দেখানো হলো। ("+__raw.length+" জন)","warning");
+        }
+        /* ক্লাস আইডি না মিললে ক্লাসের নাম দিয়ে খোঁজো */
+        if(!currentStudents.length){
+            try{
+                const __sel = $("resultClass");
+                const __name = (__sel && __sel.selectedOptions && __sel.selectedOptions[0]) ? __sel.selectedOptions[0].textContent.trim() : "";
+                if(__name){
+                    const __all = await db.from("students").select("*").order("roll_number").limit(5000);
+                    const __byName = (__all.data || []).filter(st => {
+                        const cn = String(st.class_name || st.class || st.class_title || "").trim();
+                        return cn && (cn === __name || __name.indexOf(cn) > -1 || cn.indexOf(__name) > -1);
+                    });
+                    if(__byName.length){
+                        currentStudents = __byName;
+                        toast("ক্লাসের নাম দিয়ে "+__byName.length+" জন শিক্ষার্থী পাওয়া গেছে।","warning");
+                    }
+                }
+            }catch(e){ console.error(e); }
+        }
         $("statStudents").textContent = currentStudents.length;
 
         await renderStudentList(currentStudents,session,examKey);
@@ -4649,7 +4680,7 @@ async function getTargetStudentIds(classId,session){
                 return true;
             }
 
-            return String(student.session) === String(session);
+            return sameSession(student.session, session);
 
         })
         .map(s => s.student_id)
@@ -4678,14 +4709,20 @@ async function performPublish(publishAtISO){
             return;
         }
 
-        const {error} = await db
+        const {data:__pubRows,error} = await db
             .from("results")
             .update({published:true,published_at:publishAtISO})
             .eq("session",settings.session)
             .eq("exam_name",settings.examKey)
-            .in("student_id",ids);
+            .in("student_id",ids)
+            .select("id");
 
         if(error) throw error;
+
+        if(!__pubRows || !__pubRows.length){
+            toast("এই সেশন/পরীক্ষার কোনো Result সেভ করা নেই — আগে Result যোগ করুন, তারপর Publish করুন।","warning");
+            return;
+        }
 
         const future = new Date(publishAtISO).getTime() > Date.now();
 
@@ -5235,7 +5272,7 @@ async function getTargetStudentsForPrint(classId,session){
             return true;
         }
 
-        return String(s.session) === String(session);
+        return sameSession(s.session, session);
 
     });
 

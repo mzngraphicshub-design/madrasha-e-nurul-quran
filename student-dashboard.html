@@ -3218,116 +3218,65 @@ function loadProfile(){
 
 async function loadResults(){
 
-    const box =
-        document.getElementById(
-            "studentResults"
-        );
+    const box = document.getElementById("studentResults");
 
-    box.innerHTML =
-        `<div class="loading">
-            ফলাফল লোড হচ্ছে...
-        </div>`;
+    box.innerHTML = `<div class="loading">ফলাফল লোড হচ্ছে...</div>`;
 
-
-    const response =
-        await db
+    /* শুধু প্রকাশিত এবং প্রকাশের তারিখ এসে গেছে এমন ফলাফল দেখাবে */
+    const response = await db
         .from("results")
         .select("*")
-        .eq(
-            "student_id",
-            String(studentId())
-        )
-        .order(
-            "id",
-            {ascending:false}
-        );
-
+        .eq("student_id", String(studentId()))
+        .eq("published", true)
+        .order("id",{ascending:false});
 
     if(response.error){
 
-        box.innerHTML =
-            `<div class="student-empty">
-                ফলাফল এখনো পাওয়া যায়নি।
-            </div>`;
+        box.innerHTML = `<div class="student-empty">ফলাফল এখনো প্রকাশিত হয়নি।</div>`;
 
         return;
-
     }
 
+    const now = Date.now();
 
-    const rows =
-        response.data || [];
+    const rows = (response.data || []).filter(r =>
+        r.published === true &&
+        (!r.published_at || new Date(r.published_at).getTime() <= now)
+    );
 
+    let subjectMap = {};
+
+    try{
+        const sj = await db.from("subjects").select("*");
+        (sj.data || []).forEach(x => {
+            subjectMap[String(x.id)] = x.subject_name || x.name || x.title || "";
+        });
+    }catch(e){}
+
+    if(!rows.length){
+
+        box.innerHTML = `<div class="student-empty"><i class="fa-regular fa-folder-open"></i> ফলাফল এখনো প্রকাশিত হয়নি।</div>`;
+
+        return;
+    }
 
     renderTable(
         "studentResults",
         rows,
         [
-
-            {
-                label:"পরীক্ষা",
-                value:r=>
-                    r.exam_name ||
-                    r.exam ||
-                    "-"
-            },
-
-            {
-                label:"বিষয়",
-                value:r=>
-                    r.subject_name ||
-                    r.subject ||
-                    "-"
-            },
-
-            {
-                label:"প্রাপ্ত নম্বর",
-                value:r=>
-                    r.marks ??
-                    "-"
-            },
-
-            {
-                label:"গ্রেড",
-                value:r=>
-                    r.grade ||
-                    "-"
-            },
-
-            {
-                label:"GPA",
-                value:r=>
-                    r.gpa ??
-                    "-"
-            },
-
-            {
-                label:"সেশন",
-                value:r=>
-                    r.session ||
-                    "-"
-            }
-
+            { label:"পরীক্ষা", value:r => r.exam_name || r.exam || "-" },
+            { label:"বিষয়", value:r => r.subject_name || subjectMap[String(r.subject_id)] || r.subject || "-" },
+            { label:"প্রাপ্ত নম্বর", value:r => r.marks ?? "-" },
+            { label:"গ্রেড", value:r => r.grade || "-" },
+            { label:"GPA", value:r => r.gpa ?? "-" },
+            { label:"সেশন", value:r => r.session || "-" }
         ]
     );
 
+    const el = document.getElementById("summaryResult");
 
-    if(rows.length){
-
-        const latest =
-            rows[0];
-
-
-        document.getElementById(
-            "summaryResult"
-        ).textContent =
-            latest.grade ||
-            latest.gpa ||
-            latest.marks ||
-            "-";
-
-    }
-
+    if(el)
+        el.textContent = (rows[0].exam_name || "ফলাফল") + " — প্রকাশিত";
 }
 
 
