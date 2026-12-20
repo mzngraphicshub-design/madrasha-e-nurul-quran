@@ -2250,7 +2250,7 @@ let publishScope = "class";
 
 
 const fallbackClasses = [
-    {id:"nurani", name:"নূরানী"},
+    {id:"play", name:"প্লে/শিশু"},
     {id:"1", name:"১ম শ্রেণি"},
     {id:"2", name:"২য় শ্রেণি"},
     {id:"3", name:"৩য় শ্রেণি"},
@@ -3473,6 +3473,67 @@ function getClassName(classId){
    SUBJECT MANAGEMENT
 ========================================================= */
 
+/*
+ * ক্লাসের নাম মেলানোর helper।
+ * পুরনো "নূরানী" নামও এখন "প্লে/শিশু" ক্লাস হিসেবে ধরা হবে।
+ */
+function normClassName(name){
+
+    let n = String(name || "").trim().toLowerCase();
+
+    if(["নূরানী","নুরানী","nurani","play","প্লে","শিশু","প্লে/শিশু","play/shishu"].includes(n)){
+        return "প্লে/শিশু";
+    }
+
+    if(["হিফজ","হিফাজ","hifz","hifaz"].includes(n)){
+        return "হিফাজ";
+    }
+
+    return n;
+
+}
+
+function findClassByName(name){
+
+    const target = normClassName(name);
+
+    if(!target) return null;
+
+    return classes.find(c => normClassName(c.name) === target) || null;
+
+}
+
+/*
+ * subjects টেবিলে class_id না থাকলে (বা খালি থাকলে) class_name থেকে
+ * class_id বের করে দেয়, যাতে মার্কশিটে বিষয় ঠিকমতো আসে।
+ */
+function normalizeSubjectClass(subject){
+
+    const hasId =
+        subject.class_id !== null &&
+        subject.class_id !== undefined &&
+        subject.class_id !== "";
+
+    if(hasId){
+
+        const byId = classes.find(c => String(c.id) === String(subject.class_id));
+
+        if(byId){
+            return {...subject, class_name:byId.name};
+        }
+
+    }
+
+    const byName = findClassByName(subject.class_name);
+
+    if(byName){
+        return {...subject, class_id:byName.id, class_name:byName.name};
+    }
+
+    return subject;
+
+}
+
 async function loadAllSubjects(){
 
     try{
@@ -3482,7 +3543,7 @@ async function loadAllSubjects(){
 
         if(error) throw error;
 
-        allSubjects = data || [];
+        allSubjects = (data || []).map(normalizeSubjectClass);
 
     }catch(error){
 
@@ -3627,54 +3688,47 @@ async function saveSubject(){
     showLoading(editingId ? "Updating Subject..." : "Adding Subject...");
 
     const basePayload = {
-        class_id:dbId(classId),
         subject_name:name,
         full_mark:fullMark,
         pass_mark:passMark
     };
 
-    const payloadWithClassName = {
-        ...basePayload,
-        class_name:className
-    };
+    /*
+     * ডাটাবেসে class_id / class_name যেকোনো একটা কলাম না থাকলেও
+     * যেটা আছে সেটা দিয়ে সেভ হবে।
+     */
+    const attempts = [
+        {...basePayload, class_id:dbId(classId), class_name:className},
+        {...basePayload, class_name:className},
+        {...basePayload, class_id:dbId(classId)}
+    ];
 
     try{
 
         let result;
 
-        if(editingId){
+        for(const payload of attempts){
 
-            result = await db
-                .from("subjects")
-                .update(payloadWithClassName)
-                .eq("id",dbId(editingId))
-                .select();
-
-            if(result.error && isUnknownColumnError(result.error,"class_name")){
+            if(editingId){
 
                 result = await db
                     .from("subjects")
-                    .update(basePayload)
+                    .update(payload)
                     .eq("id",dbId(editingId))
                     .select();
 
-            }
-
-        }else{
-
-            result = await db
-                .from("subjects")
-                .insert(payloadWithClassName)
-                .select();
-
-            if(result.error && isUnknownColumnError(result.error,"class_name")){
+            }else{
 
                 result = await db
                     .from("subjects")
-                    .insert(basePayload)
+                    .insert(payload)
                     .select();
 
             }
+
+            if(!result.error) break;
+
+            if(!isUnknownColumnError(result.error)) break;
 
         }
 
@@ -3726,7 +3780,9 @@ function editSubject(id){
     if(!subject) return;
 
     $("editingSubjectId").value = subject.id;
-    $("subjectClass").value = subject.class_id || "";
+    $("subjectClass").value =
+        subject.class_id ||
+        (findClassByName(subject.class_name)?.id ?? "");
     $("subjectName").value = getSubjectName(subject);
     $("subjectFullMark").value = getFullMark(subject);
     $("subjectPassMark").value = getPassMark(subject);

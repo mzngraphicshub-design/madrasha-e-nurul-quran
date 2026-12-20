@@ -633,8 +633,8 @@ tr:hover td{
                     শ্রেণি নির্বাচন করুন
                 </option>
 
-                <option value="নূরানী">
-                    নূরানী
+                <option value="প্লে/শিশু">
+                    প্লে/শিশু
                 </option>
 
                 <option value="১ম শ্রেণি">
@@ -661,8 +661,8 @@ tr:hover td{
                     নাজেরা
                 </option>
 
-                <option value="হিফজ">
-                    হিফজ
+                <option value="হিফাজ">
+                    হিফাজ
                 </option>
 
             </select>
@@ -776,8 +776,8 @@ tr:hover td{
                 সব শ্রেণি
             </option>
 
-            <option value="নূরানী">
-                নূরানী
+            <option value="প্লে/শিশু">
+                প্লে/শিশু
             </option>
 
             <option value="১ম শ্রেণি">
@@ -804,8 +804,8 @@ tr:hover td{
                 নাজেরা
             </option>
 
-            <option value="হিফজ">
-                হিফজ
+            <option value="হিফাজ">
+                হিফাজ
             </option>
 
         </select>
@@ -900,6 +900,114 @@ window.supabase.createClient(
 ========================================== */
 
 let subjects = [];
+
+/* ডাটাবেসের classes টেবিল থেকে আসা ক্লাস তালিকা */
+let dbClasses = [];
+
+/*
+ * ক্লাসের নাম মেলানোর helper।
+ * পুরনো "নূরানী" নামও এখন "প্লে/শিশু" ধরা হবে।
+ */
+function normClass(name){
+
+    const n = String(name || "").trim().toLowerCase();
+
+    if(["নূরানী","নুরানী","nurani","play","প্লে","শিশু","প্লে/শিশু","play/shishu"].includes(n)){
+        return "প্লে/শিশু";
+    }
+
+    if(["হিফজ","হিফাজ","hifz","hifaz"].includes(n)){
+        return "হিফাজ";
+    }
+
+    return String(name || "").trim();
+
+}
+
+function findDbClassByName(name){
+
+    const target = normClass(name);
+
+    return dbClasses.find(c => normClass(c.name) === target) || null;
+
+}
+
+/* ক্লাস তালিকা classes টেবিল থেকে এনে dropdown বানায় */
+async function loadClassOptions(){
+
+    try{
+
+        const {data,error} =
+            await db.from("classes").select("id,name").order("id");
+
+        if(error) throw error;
+
+        dbClasses = data || [];
+
+    }catch(error){
+
+        console.warn("classes load failed:",error);
+
+        dbClasses = [];
+
+    }
+
+    if(!dbClasses.length) return;
+
+    ["classSelect","filterClass"].forEach(id=>{
+
+        const select = document.getElementById(id);
+
+        const first = select.options[0];
+
+        select.innerHTML = "";
+
+        select.appendChild(first);
+
+        dbClasses.forEach(c=>{
+
+            const opt = document.createElement("option");
+
+            opt.value = c.name;
+            opt.textContent = c.name;
+
+            select.appendChild(opt);
+
+        });
+
+    });
+
+}
+
+/* subject-এর ক্লাসের নাম ঠিক করে (পুরনো নূরানী -> প্লে/শিশু) */
+function normalizeSubject(s){
+
+    let name = s.class_name;
+
+    if(s.class_id !== null && s.class_id !== undefined && s.class_id !== ""){
+
+        const byId = dbClasses.find(c=>String(c.id)===String(s.class_id));
+
+        if(byId) name = byId.name;
+
+    }
+
+    const db_ = findDbClassByName(name);
+
+    return {
+        ...s,
+        class_name: db_ ? db_.name : normClass(name)
+    };
+
+}
+
+function classOrderIndex(name){
+
+    const i = dbClasses.findIndex(c=>c.name===name);
+
+    return i === -1 ? 999 : i;
+
+}
 
 let editingId = null;
 
@@ -1207,8 +1315,7 @@ async function loadSubjects(){
         await db
         .from("subjects")
         .select("*")
-        .order("class_name",{ascending:true})
-        .order("subject_name",{ascending:true});
+        .order("id",{ascending:true});
 
 
     if(error){
@@ -1230,7 +1337,12 @@ async function loadSubjects(){
     }
 
 
-    subjects = data || [];
+    subjects = (data || []).map(normalizeSubject);
+
+    subjects.sort((a,b)=>
+        classOrderIndex(a.class_name) - classOrderIndex(b.class_name) ||
+        Number(a.id) - Number(b.id)
+    );
 
 
     updateStats();
@@ -1494,9 +1606,9 @@ async function saveSubject(){
     }
 
 
-    const payload = {
+    const classRow = findDbClassByName(className);
 
-        class_name:className,
+    const basePayload = {
 
         subject_name:subjectName,
 
@@ -1507,23 +1619,85 @@ async function saveSubject(){
     };
 
 
+    /*
+     * class_id ও class_name দুটোই সেভ হবে।
+     * ডাটাবেসে যেকোনো একটা কলাম না থাকলে যেটা আছে সেটা দিয়ে সেভ হবে।
+     */
+    const attempts = [];
+
+    if(classRow){
+
+        attempts.push({
+            ...basePayload,
+            class_id:classRow.id,
+            class_name:classRow.name
+        });
+
+    }
+
+    attempts.push({
+        ...basePayload,
+        class_name:classRow ? classRow.name : className
+    });
+
+    if(classRow){
+
+        attempts.push({
+            ...basePayload,
+            class_id:classRow.id
+        });
+
+    }
+
+
     let result;
 
 
-    if(editingId){
+    for(const payload of attempts){
 
-        result =
-            await db
-            .from("subjects")
-            .update(payload)
-            .eq("id",editingId);
+        if(editingId){
 
-    }else{
+            result =
+                await db
+                .from("subjects")
+                .update(payload)
+                .eq("id",editingId);
 
-        result =
-            await db
-            .from("subjects")
-            .insert([payload]);
+        }else{
+
+            result =
+                await db
+                .from("subjects")
+                .insert([payload]);
+
+        }
+
+
+        if(!result.error){
+
+            break;
+
+        }
+
+
+        const msg =
+            String(result.error.message || "")
+            .toLowerCase();
+
+
+        const columnProblem =
+            result.error.code === "42703" ||
+            result.error.code === "PGRST204" ||
+            (msg.includes("column") &&
+            (msg.includes("could not find") ||
+            msg.includes("does not exist")));
+
+
+        if(!columnProblem){
+
+            break;
+
+        }
 
     }
 
@@ -1833,6 +2007,8 @@ function escapeJs(value){
 
     }
 
+
+    await loadClassOptions();
 
     await loadSubjects();
 

@@ -910,8 +910,9 @@ let selectedClassName = "";
 const classList = [
 
 {
-    bn:"নূরানী",
-    en:"Nurani"
+    bn:"প্লে/শিশু",
+    en:"Play/Shishu",
+    alts:["নূরানী","Nurani","প্লে","শিশু","Play","Shishu"]
 },
 
 {
@@ -945,11 +946,28 @@ const classList = [
 },
 
 {
-    bn:"হিফজ",
-    en:"Hifaz"
+    bn:"হিফাজ",
+    en:"Hifaz",
+    alts:["হিফজ","Hifz","Hifaz"]
 }
 
 ];
+
+
+/*
+ক্লাসের নাম মেলানোর helper
+(বাংলা, English এবং পুরনো নাম — সব মিলবে)
+*/
+function uiClassMatches(c,name){
+
+    const n = String(name||"").trim().toLowerCase();
+
+    if(!n) return false;
+
+    return [c.bn,c.en,...(c.alts||[])]
+        .some(x=>String(x).trim().toLowerCase()===n);
+
+}
 
 
 /* ==========================================
@@ -1238,10 +1256,7 @@ return null;
 
 const found =
 classList.find(c=>
-
-c.bn===displayClass ||
-c.en===displayClass
-
+uiClassMatches(c,displayClass)
 );
 
 if(!found){
@@ -1265,9 +1280,7 @@ String(dbClass.name||"")
 
 return(
 
-name === found.bn.toLowerCase() ||
-
-name === found.en.toLowerCase()
+uiClassMatches(found,name)
 
 );
 
@@ -1631,10 +1644,7 @@ if(dbClass){
 
 const uiClass =
 classList.find(c=>
-
-c.bn===dbClass.name ||
-c.en===dbClass.name
-
+uiClassMatches(c,dbClass.name)
 );
 
 if(uiClass){
@@ -1872,10 +1882,7 @@ dbClass
 
 const uiClass =
 classList.find(c=>
-
-c.bn===className ||
-c.en===className
-
+uiClassMatches(c,className)
 );
 
 
