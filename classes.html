@@ -606,6 +606,93 @@ tr:hover td{
 
 }
 
+
+/* CLASS MANAGER */
+.box-head{
+    display:flex;
+    justify-content:space-between;
+    align-items:center;
+    gap:10px;
+    flex-wrap:wrap;
+    margin-bottom:10px;
+}
+.box-head h3{margin:0}
+.manage-btn{
+    border:0;
+    background:#0d47a1;
+    color:#fff;
+    padding:8px 14px;
+    border-radius:8px;
+    cursor:pointer;
+    font-weight:bold;
+    font-size:13px;
+}
+.cm-overlay{
+    display:none;
+    position:fixed;
+    inset:0;
+    background:#0008;
+    z-index:9999;
+    align-items:center;
+    justify-content:center;
+    padding:12px;
+}
+.cm-overlay.show{display:flex}
+.cm-box{
+    background:#fff;
+    border-radius:14px;
+    width:100%;
+    max-width:560px;
+    max-height:90vh;
+    overflow:auto;
+    padding:16px;
+}
+.cm-box h3{margin:0 0 12px}
+.cm-row{
+    display:flex;
+    gap:6px;
+    align-items:center;
+    margin-bottom:8px;
+}
+.cm-row input{
+    flex:1;
+    min-width:0;
+    padding:9px;
+    border:1px solid #cbd5e1;
+    border-radius:8px;
+    font-size:14px;
+}
+.cm-row button{
+    border:0;
+    border-radius:8px;
+    padding:9px 10px;
+    cursor:pointer;
+    font-weight:bold;
+    font-size:12px;
+    color:#fff;
+}
+.cm-save{background:#16a34a}
+.cm-del{background:#dc2626}
+.cm-add{background:#0d47a1}
+.cm-id{
+    font-size:11px;
+    color:#64748b;
+    min-width:22px;
+}
+.cm-msg{
+    font-size:13px;
+    margin:8px 0;
+    min-height:18px;
+}
+.cm-close{
+    background:#e2e8f0;
+    color:#1e293b;
+    border:0;
+    border-radius:8px;
+    padding:9px 16px;
+    cursor:pointer;
+    font-weight:bold;
+}
 </style>
 
 </head>
@@ -776,9 +863,17 @@ onclick="refreshData()">
 
 <div class="box">
 
+<div class="box-head">
+
 <h3 id="classTitle">
 🎓 শ্রেণি নির্বাচন করুন
 </h3>
+
+<button class="manage-btn" onclick="openClassManager()">
+⚙️ ক্লাস ম্যানেজ / Manage Classes
+</button>
+
+</div>
 
 <div
 class="class-grid"
@@ -907,7 +1002,7 @@ let selectedClassName = "";
    CLASS DISPLAY
 ========================================== */
 
-const classList = [
+let classList = [
 
 {
     bn:"প্লে/শিশু",
@@ -958,6 +1053,36 @@ const classList = [
 ক্লাসের নাম মেলানোর helper
 (বাংলা, English এবং পুরনো নাম — সব মিলবে)
 */
+/*
+ * classes টেবিল থেকে আসা ক্লাস দিয়ে classList বানায়।
+ * প্যানেল থেকে নতুন ক্লাস যোগ বা নাম বদল করলে এখানেই ধরা পড়ে।
+ */
+const defaultClassList = classList.slice();
+
+function buildClassList(){
+
+    if(!dbClasses.length){
+
+        classList = defaultClassList.slice();
+
+        return;
+
+    }
+
+    classList = dbClasses.map(c=>{
+
+        const known = defaultClassList.find(k=>uiClassMatches(k,c.name));
+
+        return {
+            bn:c.name,
+            en:known ? known.en : c.name,
+            alts:known ? [known.bn,known.en,...(known.alts||[])] : []
+        };
+
+    });
+
+}
+
 function uiClassMatches(c,name){
 
     const n = String(name||"").trim().toLowerCase();
@@ -1236,6 +1361,8 @@ throw error;
 
 dbClasses =
 data || [];
+
+buildClassList();
 
 console.log("DATABASE CLASSES:",dbClasses);
 
@@ -2094,6 +2221,257 @@ class="empty error">
 }
 
 
+
+/* ==========================================
+   CLASS MANAGER (ক্লাস যোগ / নাম পরিবর্তন / মুছুন)
+========================================== */
+
+function cmMessage(msg,ok){
+
+    const el = document.getElementById("cmMsg");
+
+    el.textContent = msg || "";
+
+    el.style.color = ok ? "#16a34a" : "#dc2626";
+
+}
+
+function openClassManager(){
+
+    cmMessage("");
+
+    renderClassManager();
+
+    document.getElementById("classManager").classList.add("show");
+
+}
+
+function closeClassManager(){
+
+    document.getElementById("classManager").classList.remove("show");
+
+}
+
+function renderClassManager(){
+
+    const box = document.getElementById("cmList");
+
+    if(!dbClasses.length){
+
+        box.innerHTML = "<p>কোনো ক্লাস নেই।</p>";
+
+        return;
+
+    }
+
+    box.innerHTML = dbClasses.map(c=>`
+
+        <div class="cm-row">
+
+            <span class="cm-id">#${escapeHtml(c.id)}</span>
+
+            <input id="cm_${escapeHtml(c.id)}" value="${escapeHtml(c.name)}">
+
+            <button class="cm-save" onclick="renameClass('${escapeHtml(c.id)}')">💾 সেভ</button>
+
+            <button class="cm-del" onclick="deleteClass('${escapeHtml(c.id)}')">🗑️</button>
+
+        </div>
+
+    `).join("");
+
+}
+
+async function reloadClassesUI(){
+
+    await loadClasses();
+
+    renderClasses();
+
+    updateStats();
+
+    renderClassManager();
+
+}
+
+async function addClass(){
+
+    const input = document.getElementById("newClassName");
+
+    const name = input.value.trim();
+
+    if(!name){
+
+        cmMessage("ক্লাসের নাম লিখুন।");
+
+        return;
+
+    }
+
+    if(dbClasses.some(c=>String(c.name).trim()===name)){
+
+        cmMessage("এই নামে ক্লাস আগেই আছে।");
+
+        return;
+
+    }
+
+    let r = await db.from("classes").insert({name}).select();
+
+    /* id নিজে নিজে না বাড়লে পরের id হাতে দেওয়া হবে */
+    if(r.error && /null value|\bid\b/i.test(r.error.message||"")){
+
+        const maxId = Math.max(0,...dbClasses.map(c=>Number(c.id)||0));
+
+        r = await db.from("classes").insert({id:maxId+1,name}).select();
+
+    }
+
+    if(r.error){
+
+        console.error(r.error);
+
+        cmMessage("যোগ করা যায়নি: "+r.error.message);
+
+        return;
+
+    }
+
+    input.value = "";
+
+    await reloadClassesUI();
+
+    cmMessage("✅ ক্লাস যোগ হয়েছে। এটি এখন সব জায়গায় দেখা যাবে।",true);
+
+}
+
+async function renameClass(id){
+
+    const old = dbClasses.find(c=>String(c.id)===String(id));
+
+    const input = document.getElementById("cm_"+id);
+
+    if(!old || !input) return;
+
+    const name = input.value.trim();
+
+    if(!name){
+
+        cmMessage("ক্লাসের নাম খালি রাখা যাবে না।");
+
+        return;
+
+    }
+
+    if(name === old.name){
+
+        cmMessage("নাম বদলায়নি।");
+
+        return;
+
+    }
+
+    if(dbClasses.some(c=>String(c.id)!==String(id) && String(c.name).trim()===name)){
+
+        cmMessage("এই নামে আরেকটি ক্লাস আছে।");
+
+        return;
+
+    }
+
+    const r = await db.from("classes").update({name}).eq("id",old.id).select();
+
+    if(r.error){
+
+        console.error(r.error);
+
+        cmMessage("নাম বদলানো যায়নি: "+r.error.message);
+
+        return;
+
+    }
+
+    /* subjects টেবিলে ক্লাসের নামও মিলিয়ে দেওয়া হচ্ছে (কলাম না থাকলে সমস্যা নেই) */
+    try{
+
+        await db.from("subjects").update({class_name:name}).eq("class_id",old.id);
+
+        await db.from("subjects").update({class_name:name}).eq("class_name",old.name);
+
+    }catch(e){
+
+        console.warn(e);
+
+    }
+
+    if(String(selectedClassId)===String(id)){
+
+        selectedClassName = name;
+
+    }
+
+    await reloadClassesUI();
+
+    updateSelectedInfo();
+
+    cmMessage("✅ নাম পরিবর্তন হয়েছে।",true);
+
+}
+
+async function deleteClass(id){
+
+    const c = dbClasses.find(x=>String(x.id)===String(id));
+
+    if(!c) return;
+
+    const st = await db.from("students")
+        .select("*",{count:"exact",head:true})
+        .eq("class_id",c.id);
+
+    let used = st.count || 0;
+
+    const sb = await db.from("subjects")
+        .select("*",{count:"exact",head:true})
+        .eq("class_id",c.id);
+
+    if(!sb.error){
+
+        used += sb.count || 0;
+
+    }
+
+    if(used > 0){
+
+        cmMessage("এই ক্লাসে শিক্ষার্থী বা বিষয় আছে, তাই মোছা যাবে না। চাইলে শুধু নাম বদলান।");
+
+        return;
+
+    }
+
+    if(!confirm('"'+c.name+'" ক্লাসটি মুছবেন?')){
+
+        return;
+
+    }
+
+    const r = await db.from("classes").delete().eq("id",c.id);
+
+    if(r.error){
+
+        console.error(r.error);
+
+        cmMessage("মোছা যায়নি: "+r.error.message);
+
+        return;
+
+    }
+
+    await reloadClassesUI();
+
+    cmMessage("✅ ক্লাস মোছা হয়েছে।",true);
+
+}
+
 /* ==========================================
    ESCAPE HTML
 ========================================== */
@@ -2122,6 +2500,28 @@ return String(value)
 start();
 
 </script>
+
+
+<div class="cm-overlay" id="classManager">
+<div class="cm-box">
+
+<h3>⚙️ ক্লাস ম্যানেজমেন্ট</h3>
+
+<div class="cm-row">
+<input id="newClassName" placeholder="নতুন ক্লাসের নাম, যেমন: পঞ্চম/হিফজ">
+<button class="cm-add" onclick="addClass()">➕ যোগ</button>
+</div>
+
+<div class="cm-msg" id="cmMsg"></div>
+
+<div id="cmList"></div>
+
+<div style="text-align:right;margin-top:10px">
+<button class="cm-close" onclick="closeClassManager()">বন্ধ করুন</button>
+</div>
+
+</div>
+</div>
 
 </body>
 </html>

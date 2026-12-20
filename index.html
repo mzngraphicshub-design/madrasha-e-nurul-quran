@@ -979,6 +979,25 @@ async function insertApplication(row){
     }
     return {error:{message:"too many unknown columns"}, dropped};
 }
+/* ভর্তি ফর্মের ক্লাস তালিকা — classes টেবিল থেকে নিজে থেকে আসে (ক্লাস যোগ করলেই এখানে আসবে) */
+(async function loadAdmissionClasses(){
+    try{
+        const r = await supabaseClient.from("classes").select("*").order("id",{ascending:true});
+        if(r.error || !r.data || !r.data.length) return;
+        const sel = document.getElementById("appDivision");
+        if(!sel) return;
+        const first = sel.options[0];
+        sel.innerHTML = "";
+        sel.appendChild(first);
+        r.data.forEach(function(c){
+            const nm = c.name || c.class_name || c.title;
+            if(!nm) return;
+            const o = document.createElement("option");
+            o.value = nm; o.textContent = nm;
+            sel.appendChild(o);
+        });
+    }catch(e){ console.warn("admission classes:", e); }
+})();
 async function submitAdmission(e){
     e.preventDefault();
     const msg = document.getElementById("admissionMessage");

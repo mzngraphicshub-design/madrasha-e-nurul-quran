@@ -1054,7 +1054,7 @@ let recipients = [];
    CLASS LIST
 ========================================================= */
 
-const classes = [
+let classes = [
     {
         bn:"নূরানী",
         en:"Nurani"
@@ -1088,6 +1088,41 @@ const classes = [
         en:"Hifaz"
     }
 ];
+
+
+const defaultClasses = classes.slice();
+
+/* ক্লাসের পুরনো/নতুন নাম একই ধরার জন্য */
+function normClassName(name){
+
+    const n = String(name||"").trim().toLowerCase();
+
+    if(["নূরানী","নুরানী","nurani","play","প্লে","শিশু","প্লে/শিশু","play/shishu"].includes(n)){
+        return "প্লে/শিশু";
+    }
+
+    if(["হিফজ","হিফাজ","hifz","hifaz"].includes(n)){
+        return "হিফাজ";
+    }
+
+    return n;
+
+}
+
+/* ছাত্রের ক্লাসের নাম বের করে (class_id থেকে, না থাকলে নাম থেকে) */
+function getStudentClassName(student){
+
+    if(student.class_id !== null && student.class_id !== undefined && student.class_id !== ""){
+
+        const c = classes.find(x=>String(x.id)===String(student.class_id));
+
+        if(c) return c.bn;
+
+    }
+
+    return getValue(student,["class","class_name","className"]);
+
+}
 
 
 /* =========================================================
@@ -1340,7 +1375,9 @@ async function loadEverything(){
 
                 safeSelect("teachers"),
 
-                safeSelect("employees")
+                safeSelect("employees"),
+
+                safeSelect("classes")
 
             ]);
 
@@ -1422,6 +1459,39 @@ async function loadEverything(){
 
         }
 
+
+        /* CLASSES — classes টেবিল থেকে, না পেলে পুরনো তালিকা */
+        if(
+            results[3] &&
+            results[3].status==="fulfilled" &&
+            !results[3].value.error &&
+            (results[3].value.data||[]).length
+        ){
+
+            classes =
+                results[3].value.data
+                .sort((a,b)=>Number(a.id)-Number(b.id))
+                .map(c=>{
+
+                    const nm = c.name || c.class_name || c.title || "";
+
+                    const known = defaultClasses.find(k=>
+                        normClassName(k.bn)===normClassName(nm)
+                    );
+
+                    return {
+                        id:c.id,
+                        bn:nm,
+                        en:known ? known.en : nm
+                    };
+
+                });
+
+        }else{
+
+            classes = defaultClasses.slice();
+
+        }
 
         updateStats();
 
@@ -1731,14 +1801,7 @@ function loadStudentRecipients(){
         allStudents.filter(student=>{
 
             const studentClass =
-                getValue(
-                    student,
-                    [
-                        "class",
-                        "class_name",
-                        "className"
-                    ]
-                );
+                getStudentClassName(student);
 
             const studentSession =
                 getValue(
@@ -1764,8 +1827,14 @@ function loadStudentRecipients(){
 
 
             const classMatch =
-                studentClass===selectedClass.bn ||
-                studentClass===selectedClass.en;
+                (
+                    selectedClass.id !== undefined &&
+                    student.class_id !== undefined &&
+                    student.class_id !== null &&
+                    String(student.class_id)===String(selectedClass.id)
+                ) ||
+                normClassName(studentClass)===normClassName(selectedClass.bn) ||
+                normClassName(studentClass)===normClassName(selectedClass.en);
 
 
             const sessionMatch =
@@ -1833,14 +1902,7 @@ function makeStudentRecipients(list){
                 ) || "-",
 
             class:
-                getValue(
-                    student,
-                    [
-                        "class",
-                        "class_name",
-                        "className"
-                    ]
-                ) || "-",
+                getStudentClassName(student) || "-",
 
             session:
                 getValue(
