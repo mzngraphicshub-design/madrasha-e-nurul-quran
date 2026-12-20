@@ -1593,10 +1593,7 @@ async function studentLogin(){
       "error"
     );
 
-    document.getElementById(
-      "studentId"
-    ).focus();
-
+    document.getElementById("studentId").focus();
     return;
   }
 
@@ -1608,10 +1605,7 @@ async function studentLogin(){
       "error"
     );
 
-    document.getElementById(
-      "studentMobile"
-    ).focus();
-
+    document.getElementById("studentMobile").focus();
     return;
   }
 
@@ -1635,120 +1629,24 @@ async function studentLogin(){
 
   try{
 
-    /*
-      Student table থেকে Student ID
-      এবং mobile number মিলিয়ে
-      student record বের করা হচ্ছে।
-
-      এখানে সম্ভাব্য mobile column
-      একাধিক হলে নিচের primary query
-      ব্যবহার হবে।
-    */
-
-    let data = null;
-    let error = null;
-
-    /*
-      প্রথমে mobile column দিয়ে চেষ্টা।
-    */
-
-    const result =
-      await db
-        .from("students")
-        .select(
-          "id,student_id,name,class_id,session,mobile"
-        )
-        .eq(
-          "student_id",
-          studentId
-        )
-        .eq(
-          "mobile",
-          mobile
-        )
-        .maybeSingle();
-
-    data = result.data;
-    error = result.error;
-
-    /*
-      যদি mobile column না থাকে,
-      তাহলে guardian_mobile দিয়ে retry।
-    */
-
-    if(
-      error &&
-      (
-        error.code === "42703" ||
-        String(error.message || "")
-          .toLowerCase()
-          .includes("mobile")
-      )
-    ){
-
-      const retry =
-        await db
-          .from("students")
-          .select(
-            "id,student_id,name,class_id,session,guardian_mobile"
-          )
-          .eq(
-            "student_id",
-            studentId
-          )
-          .eq(
-            "guardian_mobile",
-            mobile
-          )
-          .maybeSingle();
-
-      data = retry.data;
-      error = retry.error;
-
-    }
-
-    /*
-      phone column থাকলে fallback।
-    */
-
-    if(
-      error &&
-      (
-        error.code === "42703" ||
-        String(error.message || "")
-          .toLowerCase()
-          .includes("guardian_mobile")
-      )
-    ){
-
-      const retry =
-        await db
-          .from("students")
-          .select(
-            "id,student_id,name,class_id,session,phone"
-          )
-          .eq(
-            "student_id",
-            studentId
-          )
-          .eq(
-            "phone",
-            mobile
-          )
-          .maybeSingle();
-
-      data = retry.data;
-      error = retry.error;
-
-    }
+    // নিরাপদ RPC Function দিয়ে Student ID ও Phone যাচাই।
+    const { data, error } = await db.rpc(
+      "verify_student_login",
+      {
+        p_student_id: studentId,
+        p_phone: mobile
+      }
+    );
 
     if(error){
-
+      console.error("Student RPC Error:", error);
       throw error;
-
     }
 
-    if(!data){
+    // RETURNS TABLE হওয়ায় Supabase সাধারণত Array ফেরত দেয়।
+    const student = Array.isArray(data) ? data[0] : data;
+
+    if(!student || !student.id){
 
       msg(
         "studentMessage",
@@ -1757,13 +1655,11 @@ async function studentLogin(){
       );
 
       busy(form,false);
-
       return;
     }
 
-    /*
-      SUCCESS
-    */
+    // goStudent() আগের মতোই mobile/phone গ্রহণ করতে পারবে।
+    student.mobile = student.phone || mobile;
 
     msg(
       "studentMessage",
@@ -1778,9 +1674,7 @@ async function studentLogin(){
     );
 
     setTimeout(()=>{
-
-      goStudent(data);
-
+      goStudent(student);
     },300);
 
   }catch(error){
@@ -1792,7 +1686,7 @@ async function studentLogin(){
 
     msg(
       "studentMessage",
-      "Student Login করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।",
+      "Student Login-এ সার্ভার সমস্যা হয়েছে। আবার চেষ্টা করুন।",
       "error"
     );
 
@@ -1801,7 +1695,6 @@ async function studentLogin(){
   }
 
 }
-
 
 /* =====================================================
    TAB SWITCH
