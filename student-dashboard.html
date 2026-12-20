@@ -2978,92 +2978,100 @@ function renderTable(
 
 async function verifyStudent(){
 
-    const raw =
-        sessionStorage.getItem(
-            "madrasa_student_login"
-        );
-
+    const raw = sessionStorage.getItem("madrasa_student_login") ||
+                localStorage.getItem("madrasa_student_login");
 
     if(!raw){
-
-        location.href="index.html";
-
+        location.href = "login.html";
         return false;
-
     }
 
-
     try{
+        const login = JSON.parse(raw);
+        const studentIdValue = String(login.student_id || "").trim();
+        const savedPhone = String(login.mobile || login.phone || "").trim();
 
-        const login =
-            JSON.parse(raw);
-
-
-        if(
-            !login.id ||
-            !login.student_id
-        ){
-
-            throw new Error(
-                "Invalid student session"
-            );
-
-        }
-
-
-        const result =
-            await db
-            .from("students")
-            .select(`
-                *,
-                classes(name)
-            `)
-            .eq(
-                "id",
-                login.id
-            )
-            .maybeSingle();
-
-
-        if(
-            result.error ||
-            !result.data
-        ){
-
-            sessionStorage.removeItem(
-                "madrasa_student_login"
-            );
-
-            location.href="index.html";
-
+        if(!studentIdValue || !savedPhone){
+            showError("Student Login Session অসম্পূর্ণ। অনুগ্রহ করে আবার Login করুন।");
             return false;
-
         }
 
+        /*
+          students টেবিলে সরাসরি SELECT করা যাবে না:
+          RLS অনুযায়ী anonymous visitor-এর read access নেই।
+          নিরাপদ SECURITY DEFINER RPC দিয়ে ID + phone যাচাই করা হয়।
+        */
+        const result = await db.rpc("verify_student_login", {
+            p_student_id: studentIdValue,
+            p_phone: savedPhone
+        });
 
-        currentStudent =
-            result.data;
+        if(result.error){
+            console.error("Student RPC verification error:", result.error);
+            showError("শিক্ষার্থীর তথ্য যাচাই করা যাচ্ছে না। ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।");
+            return false;
+        }
 
+        const student = Array.isArray(result.data) ? result.data[0] : result.data;
+
+        if(!student){
+            sessionStorage.removeItem("madrasa_student_login");
+            localStorage.removeItem("madrasa_student_login");
+            sessionStorage.removeItem("madrasa_login_role");
+            location.href = "login.html";
+            return false;
+        }
+
+        /* RPC-এর নিরাপদ ফলাফলকে Dashboard-এর প্রত্যাশিত shape-এ রাখা */
+        currentStudent = {
+            ...student,
+            id: student.id || login.id || null,
+            student_id: student.student_id || studentIdValue,
+            phone: student.phone || savedPhone,
+            class_id: student.class_id || login.class_id || null,
+            session: student.session || login.session || "",
+            name: student.name || login.name || "",
+            classes: null
+        };
+
+        /* ক্লাসের নাম পাওয়া গেলে ঐচ্ছিকভাবে যুক্ত হবে; ব্যর্থ হলে Login বন্ধ হবে না। */
+        if(currentStudent.class_id){
+            try{
+                const classResult = await db
+                    .from("classes")
+                    .select("name")
+                    .eq("id", currentStudent.class_id)
+                    .maybeSingle();
+                if(!classResult.error && classResult.data){
+                    currentStudent.classes = classResult.data;
+                }
+            }catch(classError){
+                console.warn("Class name lookup skipped:", classError);
+            }
+        }
+
+        /* যাচাইকৃত session দুই storage-এ একইভাবে আপডেট */
+        const verifiedLogin = {
+            ...login,
+            id: currentStudent.id,
+            student_id: currentStudent.student_id,
+            mobile: currentStudent.phone,
+            name: currentStudent.name,
+            class_id: currentStudent.class_id,
+            session: currentStudent.session,
+            login_time: login.login_time || Date.now()
+        };
+        sessionStorage.setItem("madrasa_student_login", JSON.stringify(verifiedLogin));
+        localStorage.setItem("madrasa_student_login", JSON.stringify(verifiedLogin));
 
         return true;
 
-
     }catch(error){
-
-        console.error(error);
-
-        sessionStorage.removeItem(
-            "madrasa_student_login"
-        );
-
-        location.href="index.html";
-
+        console.error("Student verification failed:", error);
+        showError("Student Dashboard যাচাই করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।");
         return false;
-
     }
-
 }
-
 
 /* =====================================================
    PROFILE
