@@ -414,271 +414,105 @@ function getStudentLogin(){
    MAIN
 ===================================================== */
 
+function normalizePhone(value){
+    return String(value || "").replace(/[^0-9]/g, "");
+}
+
 async function openStudentDashboard(){
 
     try{
 
-        const loginData =
-            getStudentLogin();
-
-        /*
-          Login data না থাকলে
-          Login page-এ পাঠানো হবে।
-        */
+        const loginData = getStudentLogin();
 
         if(
             !loginData ||
-            !loginData.student_id
+            !loginData.student_id ||
+            !loginData.mobile
         ){
-
             showError(
-                "Student Dashboard দেখতে আগে Student ID ও Mobile Number দিয়ে Login করুন।"
+                "Student Login তথ্য পাওয়া যায়নি। Student ID ও Mobile Number দিয়ে আবার Login করুন।"
             );
-
             return;
-
         }
-
 
         loadingText.textContent =
-            "Student তথ্য যাচাই করা হচ্ছে...";
-
-
-        /*
-          Database থেকে Student record
-          আবার verify করা হচ্ছে।
-
-          Mobile column আগে check হবে।
-        */
-
-        let student = null;
-
-        let error = null;
-
-
-        const result =
-            await db
-              .from("students")
-              .select("*")
-              .eq(
-                  "student_id",
-                  loginData.student_id
-              )
-              .maybeSingle();
-
-
-        student =
-            result.data;
-
-        error =
-            result.error;
-
+            "Student তথ্য নিরাপদভাবে যাচাই করা হচ্ছে...";
 
         /*
-          Student পাওয়া না গেলে error.
+          students টেবিলে সরাসরি SELECT করা হবে না।
+          Login Page-এ ব্যবহৃত নিরাপদ RPC দিয়েই
+          Student ID + Phone আবার যাচাই হবে।
         */
+
+        const { data, error } = await db.rpc(
+            "verify_student_login",
+            {
+                p_student_id: String(loginData.student_id).trim(),
+                p_phone: normalizePhone(loginData.mobile)
+            }
+        );
 
         if(error){
-
-            console.error(
-                "Student verification error:",
-                error
+            console.error("Student RPC verification error:", error);
+            showError(
+                "Student তথ্য যাচাই করা যাচ্ছে না। ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।"
             );
-
-            /*
-              RLS / network issue হলে
-              saved login থাকলে dashboard
-              block না করে dashboard-এ পাঠানো হবে।
-            */
-
-            if(loginData.student_id){
-
-                loadingText.textContent =
-                    "Dashboard খোলা হচ্ছে...";
-
-                setTimeout(()=>{
-
-                    window.location.href =
-                        "student-dashboard.html";
-
-                },300);
-
-                return;
-
-            }
-
-            throw error;
-
+            return;
         }
 
+        const student = Array.isArray(data) ? data[0] : data;
 
-        if(!student){
-
-            /*
-              Student record deleted / ID ভুল হলে
-              session clear করা হবে।
-            */
-
-            sessionStorage.removeItem(
-                "madrasa_student_login"
-            );
-
-            localStorage.removeItem(
-                "madrasa_student_login"
-            );
+        if(!student || !student.id){
+            sessionStorage.removeItem("madrasa_student_login");
+            localStorage.removeItem("madrasa_student_login");
 
             showError(
-                "এই Student ID-এর কোনো তথ্য পাওয়া যায়নি। আবার Login করুন।"
+                "Student ID অথবা Mobile Number যাচাই হয়নি। আবার Login করুন।"
             );
-
             return;
-
         }
 
-
         /*
-          Mobile verification.
-
-          loginData.mobile যদি থাকে,
-          database-এর mobile/phone/
-          guardian_mobile-এর সঙ্গে মিলানো হবে।
-        */
-
-        const savedMobile =
-            String(
-                loginData.mobile || ""
-            ).trim();
-
-
-        if(savedMobile){
-
-            const dbMobile =
-                String(
-                    student.mobile ||
-                    student.phone ||
-                    student.guardian_mobile ||
-                    ""
-                ).trim();
-
-
-            /*
-              যদি database-এ mobile value পাওয়া যায়
-              এবং saved mobile-এর সঙ্গে না মিলে,
-              তাহলে login invalid।
-            */
-
-            if(
-                dbMobile &&
-                dbMobile !== savedMobile
-            ){
-
-                sessionStorage.removeItem(
-                    "madrasa_student_login"
-                );
-
-                localStorage.removeItem(
-                    "madrasa_student_login"
-                );
-
-                showError(
-                    "Student Mobile Number পরিবর্তন হয়েছে। আবার Login করুন।"
-                );
-
-                return;
-
-            }
-
-        }
-
-
-        /*
-          সর্বশেষ Student information
-          session-এ update করা হচ্ছে।
+          RPC থেকে পাওয়া যাচাইকৃত তথ্য দিয়েই
+          Student session আপডেট করা হচ্ছে।
         */
 
         const updatedLogin = {
-
-            id:
-                student.id ||
-                loginData.id ||
-                "",
-
-            student_id:
-                student.student_id ||
-                loginData.student_id,
-
-            mobile:
-                student.mobile ||
-                student.phone ||
-                student.guardian_mobile ||
-                loginData.mobile ||
-                "",
-
-            name:
-                student.name ||
-                loginData.name ||
-                "",
-
-            class_id:
-                student.class_id ||
-                loginData.class_id ||
-                "",
-
-            session:
-                student.session ||
-                loginData.session ||
-                "",
-
-            login_time:
-                loginData.login_time ||
-                Date.now()
-
+            id: student.id,
+            student_id: student.student_id,
+            mobile: student.phone || loginData.mobile,
+            name: student.name || "",
+            class_id: student.class_id || "",
+            session: student.session || "",
+            login_time: loginData.login_time || Date.now()
         };
-
 
         sessionStorage.setItem(
             "madrasa_student_login",
             JSON.stringify(updatedLogin)
         );
 
-
         localStorage.setItem(
             "madrasa_student_login",
             JSON.stringify(updatedLogin)
         );
 
-
-        /*
-          Dashboard redirect
-        */
-
         loadingText.textContent =
-            "Login সফল হয়েছে। Dashboard খোলা হচ্ছে...";
+            "Login সফল হয়েছে। Student Dashboard খোলা হচ্ছে...";
 
-
-        setTimeout(()=>{
-
-            window.location.href =
-                "student-dashboard.html";
-
-        },300);
-
+        window.location.replace("student-dashboard.html");
 
     }catch(error){
 
-        console.error(
-            "Student Portal Error:",
-            error
-        );
+        console.error("Student Portal Error:", error);
 
         showError(
-            "Student Dashboard খুলতে সমস্যা হয়েছে। আবার Login করুন।"
+            "Student Dashboard খুলতে সমস্যা হয়েছে। আবার চেষ্টা করুন।"
         );
 
     }
 
 }
-
 
 /* =====================================================
    START
