@@ -1075,7 +1075,7 @@ function buildClassList(){
 
         return {
             bn:c.name,
-            en:known ? known.en : c.name,
+            en:c.name_en || (known ? known.en : c.name),
             alts:known ? [known.bn,known.en,...(known.alts||[])] : []
         };
 
@@ -2226,6 +2226,34 @@ class="empty error">
    CLASS MANAGER (ক্লাস যোগ / নাম পরিবর্তন / মুছুন)
 ========================================== */
 
+/* ক্লাসের English নাম অনুমান: "৫ম শ্রেণি" -> "Class 5", পরিচিত নাম -> মিলিয়ে */
+function guessClassEn(bn){
+
+    const t = String(bn||"").trim();
+
+    const known = {
+        "প্লে/শিশু":"Play/Shishu","নাজেরা":"Nazera","হিফাজ":"Hifaz","হিফজ":"Hifz",
+        "পঞ্চম/হিফজ":"Class 5 / Hifz","নূরানী":"Nurani"
+    };
+
+    if(known[t]) return known[t];
+
+    const digits = {"০":0,"১":1,"২":2,"৩":3,"৪":4,"৫":5,"৬":6,"৭":7,"৮":8,"৯":9};
+
+    const m = t.match(/^([০-৯]+)(ম|য়|র্থ|ষ্ঠ|ই|লা)?\s*শ্রেণি$/);
+
+    if(m){
+
+        const n = m[1].split("").map(d=>digits[d]).join("");
+
+        return "Class "+Number(n);
+
+    }
+
+    return "";
+
+}
+
 function cmMessage(msg,ok){
 
     const el = document.getElementById("cmMsg");
@@ -2266,11 +2294,13 @@ function renderClassManager(){
 
     box.innerHTML = dbClasses.map(c=>`
 
-        <div class="cm-row">
+        <div class="cm-row" style="flex-wrap:wrap">
 
             <span class="cm-id">#${escapeHtml(c.id)}</span>
 
-            <input id="cm_${escapeHtml(c.id)}" value="${escapeHtml(c.name)}">
+            <input id="cm_${escapeHtml(c.id)}" value="${escapeHtml(c.name)}" placeholder="বাংলা নাম">
+
+            <input id="cme_${escapeHtml(c.id)}" value="${escapeHtml(c.name_en || "")}" placeholder="English name">
 
             <button class="cm-save" onclick="renameClass('${escapeHtml(c.id)}')">💾 সেভ</button>
 
@@ -2316,14 +2346,35 @@ async function addClass(){
 
     }
 
-    let r = await db.from("classes").insert({name}).select();
+    const name_en =
+        document.getElementById("newClassNameEn").value.trim() ||
+        guessClassEn(name);
+
+    if(!name_en){
+
+        cmMessage("English নামও দিন (যেমন: Class 5 / Hifz)।");
+
+        return;
+
+    }
+
+    let r = await db.from("classes").insert({name,name_en:name_en||null}).select();
+
+    /* name_en কলাম এখনও না থাকলে শুধু বাংলা নাম দিয়ে সেভ */
+    if(r.error && String(r.error.message||"").includes("name_en")){
+
+        cmMessage("⚠️ English নাম সেভ হবে না — আগে SQL চালিয়ে name_en কলাম যোগ করুন।");
+
+        r = await db.from("classes").insert({name}).select();
+
+    }
 
     /* id নিজে নিজে না বাড়লে পরের id হাতে দেওয়া হবে */
     if(r.error && /null value|\bid\b/i.test(r.error.message||"")){
 
         const maxId = Math.max(0,...dbClasses.map(c=>Number(c.id)||0));
 
-        r = await db.from("classes").insert({id:maxId+1,name}).select();
+        r = await db.from("classes").insert({id:maxId+1,name,name_en:name_en||null}).select();
 
     }
 
@@ -2338,6 +2389,7 @@ async function addClass(){
     }
 
     input.value = "";
+    document.getElementById("newClassNameEn").value = "";
 
     await reloadClassesUI();
 
@@ -2363,9 +2415,23 @@ async function renameClass(id){
 
     }
 
-    if(name === old.name){
+    const enInput = document.getElementById("cme_"+id);
 
-        cmMessage("নাম বদলায়নি।");
+    const name_en =
+        (enInput ? enInput.value.trim() : "") ||
+        guessClassEn(name);
+
+    if(!name_en){
+
+        cmMessage("English নামও দিন (যেমন: Class 5 / Hifz)।");
+
+        return;
+
+    }
+
+    if(name === old.name && name_en === (old.name_en || "")){
+
+        cmMessage("কিছু বদলায়নি।");
 
         return;
 
@@ -2379,7 +2445,15 @@ async function renameClass(id){
 
     }
 
-    const r = await db.from("classes").update({name}).eq("id",old.id).select();
+    let r = await db.from("classes").update({name,name_en:name_en||null}).eq("id",old.id).select();
+
+    if(r.error && String(r.error.message||"").includes("name_en")){
+
+        cmMessage("⚠️ English নাম সেভ হবে না — আগে SQL চালিয়ে name_en কলাম যোগ করুন।");
+
+        r = await db.from("classes").update({name}).eq("id",old.id).select();
+
+    }
 
     if(r.error){
 
@@ -2507,8 +2581,9 @@ start();
 
 <h3>⚙️ ক্লাস ম্যানেজমেন্ট</h3>
 
-<div class="cm-row">
-<input id="newClassName" placeholder="নতুন ক্লাসের নাম, যেমন: পঞ্চম/হিফজ">
+<div class="cm-row" style="flex-wrap:wrap">
+<input id="newClassName" placeholder="বাংলা নাম, যেমন: পঞ্চম/হিফজ">
+<input id="newClassNameEn" placeholder="English name, e.g. Class 5 / Hifz">
 <button class="cm-add" onclick="addClass()">➕ যোগ</button>
 </div>
 

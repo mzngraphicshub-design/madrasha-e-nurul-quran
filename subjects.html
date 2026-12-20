@@ -687,6 +687,23 @@ tr:hover td{
         </div>
 
 
+        <!-- SUBJECT ENGLISH -->
+
+        <div>
+
+            <label>
+                Subject (English)
+            </label>
+
+            <input
+                id="subjectNameEn"
+                type="text"
+                placeholder="Example: Bangla"
+            >
+
+        </div>
+
+
         <!-- FULL MARK -->
 
         <div>
@@ -900,6 +917,53 @@ window.supabase.createClient(
 ========================================== */
 
 let subjects = [];
+
+/* পরিচিত বিষয়ের English নাম — বাংলা লিখলেই নিজে থেকে বসে যায় */
+const SUBJECT_EN_DICT = {
+ "বাংলা":"Bangla","ইংরেজি":"English","ইংলিশ":"English","গণিত":"Mathematics","আরবি":"Arabic",
+ "মাসয়ালা ও কালিমা":"Masala & Kalima","হাদীস শরীফ":"Hadith Sharif","হাদিস শরীফ":"Hadith Sharif",
+ "সাধারণ জ্ঞান":"General Knowledge","হ্যান্ড রাইটিং":"Handwriting","হ্যান্ডরাইটিং":"Handwriting",
+ "স্পোকেন ইংলিশ":"Spoken English","কোরআন শরীফ ও তাজভীদ":"Quran Sharif & Tajweed",
+ "কুরআন শরীফ ও তাজভীদ":"Quran Sharif & Tajweed","কোরআন শরীফ":"Quran Sharif","কুরআন শরীফ":"Quran Sharif",
+ "তাজভীদ":"Tajweed","তাজবীদ":"Tajweed","বাংলা ব্যাকরণ":"Bangla Grammar","ইংলিশ গ্রামার":"English Grammar",
+ "ইংরেজি ব্যাকরণ":"English Grammar","আরবি ব্যাকরণ":"Arabic Grammar","আরবি ভাষা শিক্ষা":"Arabic Language",
+ "আদইয়ায়ে সালাত":"Adiyaye Salat","আদইয়ায়ে সালাত ও আসমাউল হুসনা":"Adiyaye Salat & Asmaul Husna",
+ "আদইয়ায়ে মাসনূনাহ (দোয়া)":"Masnoon Duas","আদইয়ায়ে মাসনূনাহ":"Masnoon Duas","দোয়া":"Duas",
+ "আকাইদ":"Aqaid","ফিকহ":"Fiqh","সীরাত":"Seerah","ইতিহাস":"History","বিজ্ঞান":"Science",
+ "সমাজ":"Social Studies","বাংলাদেশ ও বিশ্বপরিচয়":"Bangladesh & Global Studies","ইসলাম শিক্ষা":"Islamic Studies",
+ "নৈতিক শিক্ষা":"Moral Education","কম্পিউটার":"Computer","অঙ্কন":"Drawing","নামাজ শিক্ষা":"Namaz Education",
+ "কালিমা":"Kalima","কুরআন":"Quran","কোরআন":"Quran","আমপারা":"Amparah","নাজেরা":"Nazera","হিফজ":"Hifz"
+};
+
+function guessSubjectEn(bn){
+    return SUBJECT_EN_DICT[String(bn||"").trim()] || "";
+}
+
+/* বাংলা নাম লিখলে English ঘর নিজে থেকে ভরবে (নিজে লিখলে আর বদলাবে না) */
+function setupSubjectEnAutoFill(bnId,enId){
+
+    const bn = document.getElementById(bnId);
+    const en = document.getElementById(enId);
+
+    if(!bn || !en) return;
+
+    en.addEventListener("input",()=>{ en.dataset.manual = en.value.trim() ? "1" : ""; });
+
+    bn.addEventListener("input",()=>{
+
+        if(en.dataset.manual === "1") return;
+
+        const g = guessSubjectEn(bn.value);
+
+        if(g) en.value = g;
+
+    });
+
+}
+
+document.addEventListener("DOMContentLoaded",()=>{
+    setupSubjectEnAutoFill("subjectName","subjectNameEn");
+});
 
 /* ডাটাবেসের classes টেবিল থেকে আসা ক্লাস তালিকা */
 let dbClasses = [];
@@ -1457,6 +1521,10 @@ function renderSubjects(){
 
                 </strong>
 
+                ${s.subject_name_en
+                    ? `<br><small style="color:#64748b">${escapeHtml(s.subject_name_en)}</small>`
+                    : ""}
+
             </td>
 
 
@@ -1606,11 +1674,30 @@ async function saveSubject(){
     }
 
 
+    const subjectNameEn =
+        document.getElementById("subjectNameEn").value.trim() ||
+        guessSubjectEn(subjectName);
+
+    if(!subjectNameEn){
+
+        showMessage(
+            currentLanguage==="bn"
+            ? "English নাম দিন (Subject English)।"
+            : "Enter the English subject name.",
+            "error"
+        );
+
+        return;
+
+    }
+
     const classRow = findDbClassByName(className);
 
     const basePayload = {
 
         subject_name:subjectName,
+
+        subject_name_en:subjectNameEn,
 
         full_mark:fullMark,
 
@@ -1653,7 +1740,11 @@ async function saveSubject(){
     let result;
 
 
-    for(const payload of attempts){
+    let enColumnMissing = false;
+
+    for(let ai = 0; ai < attempts.length; ai++){
+
+        const payload = attempts[ai];
 
         if(editingId){
 
@@ -1696,6 +1787,18 @@ async function saveSubject(){
         if(!columnProblem){
 
             break;
+
+        }
+
+
+        /* subject_name_en কলাম না থাকলে সেটা বাদ দিয়ে আবার চেষ্টা */
+        if(!enColumnMissing && msg.includes("subject_name_en")){
+
+            enColumnMissing = true;
+
+            attempts.forEach(a=>delete a.subject_name_en);
+
+            ai = -1;
 
         }
 
@@ -1759,6 +1862,9 @@ function editSubject(id){
     document.getElementById("subjectName")
         .value = subject.subject_name || "";
 
+    document.getElementById("subjectNameEn")
+        .value = subject.subject_name_en || "";
+
 
     document.getElementById("fullMark")
         .value = subject.full_mark ?? "";
@@ -1807,6 +1913,9 @@ function cancelEdit(){
 
 
     document.getElementById("subjectName")
+        .value = "";
+
+    document.getElementById("subjectNameEn")
         .value = "";
 
 

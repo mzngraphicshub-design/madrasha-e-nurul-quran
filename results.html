@@ -1852,6 +1852,14 @@ tr:hover td{
                 </div>
 
                 <div class="form-group">
+                    <label>Subject Name (English)</label>
+
+                    <input type="text"
+                           id="subjectNameEn"
+                           placeholder="Example: Bangla">
+                </div>
+
+                <div class="form-group">
                     <label data-i18n="lbl_full_mark">Full Mark</label>
 
                     <input type="number"
@@ -3462,10 +3470,25 @@ function getExamKey(exam,month){
     return exam;
 }
 
-function getClassName(classId){
+/* ডাটাবেসে যে বাংলা নামে ক্লাস সেভ আছে (মেলানো/সেভের কাজে এটাই লাগবে) */
+function getClassNameRaw(classId){
 
     const found = classes.find(c => String(c.id) === String(classId));
     return found ? found.name : String(classId || "");
+}
+
+/* স্ক্রিন/মার্কশিটে দেখানোর নাম — English ভাষায় থাকলে English নাম আসবে */
+function getClassName(classId){
+
+    const found = classes.find(c => String(c.id) === String(classId));
+
+    if(!found) return String(classId || "");
+
+    if(currentLang === "en" && found.name_en){
+        return found.name_en;
+    }
+
+    return found.name;
 }
 
 
@@ -3563,8 +3586,66 @@ async function loadAllSubjects(){
 
 }
 
-function getSubjectName(subject){
+/* পরিচিত বিষয়ের English নাম — বাংলা লিখলেই নিজে থেকে বসে যায় */
+const SUBJECT_EN_DICT = {
+ "বাংলা":"Bangla","ইংরেজি":"English","ইংলিশ":"English","গণিত":"Mathematics","আরবি":"Arabic",
+ "মাসয়ালা ও কালিমা":"Masala & Kalima","হাদীস শরীফ":"Hadith Sharif","হাদিস শরীফ":"Hadith Sharif",
+ "সাধারণ জ্ঞান":"General Knowledge","হ্যান্ড রাইটিং":"Handwriting","হ্যান্ডরাইটিং":"Handwriting",
+ "স্পোকেন ইংলিশ":"Spoken English","কোরআন শরীফ ও তাজভীদ":"Quran Sharif & Tajweed",
+ "কুরআন শরীফ ও তাজভীদ":"Quran Sharif & Tajweed","কোরআন শরীফ":"Quran Sharif","কুরআন শরীফ":"Quran Sharif",
+ "তাজভীদ":"Tajweed","তাজবীদ":"Tajweed","বাংলা ব্যাকরণ":"Bangla Grammar","ইংলিশ গ্রামার":"English Grammar",
+ "ইংরেজি ব্যাকরণ":"English Grammar","আরবি ব্যাকরণ":"Arabic Grammar","আরবি ভাষা শিক্ষা":"Arabic Language",
+ "আদইয়ায়ে সালাত":"Adiyaye Salat","আদইয়ায়ে সালাত ও আসমাউল হুসনা":"Adiyaye Salat & Asmaul Husna",
+ "আদইয়ায়ে মাসনূনাহ (দোয়া)":"Masnoon Duas","আদইয়ায়ে মাসনূনাহ":"Masnoon Duas","দোয়া":"Duas",
+ "আকাইদ":"Aqaid","ফিকহ":"Fiqh","সীরাত":"Seerah","ইতিহাস":"History","বিজ্ঞান":"Science",
+ "সমাজ":"Social Studies","বাংলাদেশ ও বিশ্বপরিচয়":"Bangladesh & Global Studies","ইসলাম শিক্ষা":"Islamic Studies",
+ "নৈতিক শিক্ষা":"Moral Education","কম্পিউটার":"Computer","অঙ্কন":"Drawing","নামাজ শিক্ষা":"Namaz Education",
+ "কালিমা":"Kalima","কুরআন":"Quran","কোরআন":"Quran","আমপারা":"Amparah","নাজেরা":"Nazera","হিফজ":"Hifz"
+};
+
+function guessSubjectEn(bn){
+    return SUBJECT_EN_DICT[String(bn||"").trim()] || "";
+}
+
+/* বাংলা নাম লিখলে English ঘর নিজে থেকে ভরবে (নিজে লিখলে আর বদলাবে না) */
+function setupSubjectEnAutoFill(bnId,enId){
+
+    const bn = document.getElementById(bnId);
+    const en = document.getElementById(enId);
+
+    if(!bn || !en) return;
+
+    en.addEventListener("input",()=>{ en.dataset.manual = en.value.trim() ? "1" : ""; });
+
+    bn.addEventListener("input",()=>{
+
+        if(en.dataset.manual === "1") return;
+
+        const g = guessSubjectEn(bn.value);
+
+        if(g) en.value = g;
+
+    });
+
+}
+
+document.addEventListener("DOMContentLoaded",()=>{
+    setupSubjectEnAutoFill("subjectName","subjectNameEn");
+});
+
+/* বাংলা (মূল) নাম — edit/delete/সেভের কাজে */
+function getSubjectNameRaw(subject){
     return subject.subject_name || subject.name || subject.title || "Subject";
+}
+
+/* স্ক্রিন/মার্কশিটে দেখানোর নাম — English ভাষায় থাকলে English নাম আসবে */
+function getSubjectName(subject){
+
+    if(currentLang === "en" && subject.subject_name_en){
+        return subject.subject_name_en;
+    }
+
+    return getSubjectNameRaw(subject);
 }
 
 function getFullMark(subject){
@@ -3607,7 +3688,7 @@ function renderSubjectList(){
             <tr>
                 <td>${index + 1}</td>
                 <td>${escapeHTML(className)}</td>
-                <td><strong>${escapeHTML(getSubjectName(subject))}</strong></td>
+                <td><strong>${escapeHTML(getSubjectNameRaw(subject))}</strong>${subject.subject_name_en ? `<br><small style="color:#64748b">${escapeHTML(subject.subject_name_en)}</small>` : ""}</td>
                 <td>${getFullMark(subject)}</td>
                 <td>${getPassMark(subject)}</td>
                 <td>
@@ -3680,15 +3761,24 @@ async function saveSubject(){
         return;
     }
 
-    const className = getClassName(classId);
+    if(!$("subjectNameEn").value.trim() && !guessSubjectEn(name)){
+        toast("English নাম দিন (Subject Name English)।","warning");
+        $("subjectNameEn").focus();
+        return;
+    }
+
+    const className = getClassNameRaw(classId);
     const saveBtn = $("subjectSaveBtn");
 
     saveBtn.disabled = true;
 
     showLoading(editingId ? "Updating Subject..." : "Adding Subject...");
 
+    const nameEn = $("subjectNameEn").value.trim() || guessSubjectEn(name);
+
     const basePayload = {
         subject_name:name,
+        subject_name_en:nameEn || null,
         full_mark:fullMark,
         pass_mark:passMark
     };
@@ -3706,8 +3796,11 @@ async function saveSubject(){
     try{
 
         let result;
+        let enColumnMissing = false;
 
-        for(const payload of attempts){
+        for(let ai = 0; ai < attempts.length; ai++){
+
+            const payload = attempts[ai];
 
             if(editingId){
 
@@ -3730,9 +3823,29 @@ async function saveSubject(){
 
             if(!isUnknownColumnError(result.error)) break;
 
+            /* subject_name_en কলাম এখনও না থাকলে সেটা বাদ দিয়ে আবার চেষ্টা */
+            if(
+                !enColumnMissing &&
+                String(result.error.message || "").includes("subject_name_en")
+            ){
+
+                enColumnMissing = true;
+
+                attempts.forEach(a => delete a.subject_name_en);
+
+                ai = -1;
+
+            }
+
         }
 
         if(result.error) throw result.error;
+
+        if(enColumnMissing && nameEn){
+
+            toast("English নাম সেভ হয়নি — আগে SQL চালান (subject_name_en কলাম যোগ করুন)।","warning");
+
+        }
 
         toast(
             editingId
@@ -3783,7 +3896,8 @@ function editSubject(id){
     $("subjectClass").value =
         subject.class_id ||
         (findClassByName(subject.class_name)?.id ?? "");
-    $("subjectName").value = getSubjectName(subject);
+    $("subjectName").value = getSubjectNameRaw(subject);
+    $("subjectNameEn").value = subject.subject_name_en || "";
     $("subjectFullMark").value = getFullMark(subject);
     $("subjectPassMark").value = getPassMark(subject);
 
@@ -3802,6 +3916,8 @@ function cancelSubjectEdit(){
 
     $("editingSubjectId").value = "";
     $("subjectName").value = "";
+    $("subjectNameEn").value = "";
+    $("subjectNameEn").dataset.manual = "";
     $("subjectFullMark").value = 100;
     $("subjectPassMark").value = 33;
 
@@ -3818,7 +3934,7 @@ async function deleteSubject(id){
     const subject = allSubjects.find(s => String(s.id) === String(id));
     if(!subject) return;
 
-    const name = getSubjectName(subject);
+    const name = getSubjectNameRaw(subject);
 
     if(!confirm(
         `"${name}" Subject delete করতে চান?\n\n` +
@@ -4235,7 +4351,7 @@ async function getSubjectsForClass(classId){
         }
 
         if(s.class_name){
-            return String(s.class_name) === String(getClassName(classId));
+            return String(s.class_name) === String(getClassNameRaw(classId));
         }
 
         return false;
@@ -4257,7 +4373,7 @@ async function getSubjectsForClass(classId){
         const {data:data2,error:error2} = await db
             .from("subjects")
             .select("*")
-            .eq("class_name",getClassName(classId))
+            .eq("class_name",getClassNameRaw(classId))
             .order("id");
 
         if(!error2 && data2?.length) return data2;
