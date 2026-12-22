@@ -884,6 +884,27 @@ function resGrade(p,failed){
     if(p>=50) return "B";  if(p>=40) return "C";  if(p>=33) return "D";
     return "F";
 }
+
+/* Class merit: একই শ্রেণি + সেশন + পরীক্ষা অনুযায়ী মোট প্রাপ্ত নম্বর */
+async function mnqGetClassMerit(student, session, examKey, client){
+  if(!student || !student.class_id || !session || !examKey) return null;
+  const dbx=client || supabaseClient;
+  const sr=await dbx.from("students").select("student_id,class_id").eq("class_id",student.class_id);
+  if(sr.error) throw sr.error;
+  const ids=(sr.data||[]).map(x=>String(x.student_id)).filter(Boolean);
+  if(!ids.length) return null;
+  const rr=await dbx.from("results").select("student_id,marks,published,published_at").in("student_id",ids).eq("session",session).eq("exam_name",examKey).eq("published",true);
+  if(rr.error) throw rr.error;
+  const now=Date.now(), totals={};
+  (rr.data||[]).filter(r=>r.published===true && (!r.published_at || new Date(r.published_at).getTime()<=now)).forEach(r=>{const id=String(r.student_id); totals[id]=(totals[id]||0)+Number(r.marks||0);});
+  const ranked=Object.entries(totals).sort((a,b)=>b[1]-a[1]);
+  const mine=String(student.student_id);
+  if(!(mine in totals)) return null;
+  let rank=0,last=null;
+  for(let i=0;i<ranked.length;i++){ if(last===null || ranked[i][1]!==last) rank=i+1; if(ranked[i][0]===mine) return {rank,total:totals[mine],count:ranked.length}; last=ranked[i][1]; }
+  return null;
+}
+
 let RESULT_CTX = null;
 async function checkResult(){
     const roll = bn2en(document.getElementById("roll").value);
@@ -922,6 +943,7 @@ async function checkResult(){
             groups[key].at = Math.max(groups[key].at, r.published_at ? new Date(r.published_at).getTime() : 0);
         });
         const list = Object.values(groups).sort((a,b) => (b.at - a.at) || String(b.session).localeCompare(String(a.session)));
+        for(const g of list){ try{ g.merit=await mnqGetClassMerit(st,g.session,g.exam,supabaseClient); }catch(me){ console.warn("Merit position:",me); g.merit=null; } }
         await loadGrading();
         RESULT_CTX = {st, cls, subj, list, cur:0};
         msg.innerHTML = "";
@@ -956,6 +978,7 @@ function renderResult(){
           ${C.cls ? L("ক্লাস:")+" "+escapeHTML(C.cls.class_name||C.cls.name||"")+" &nbsp;|&nbsp; " : ""}${L("রোল:")} <strong>${escapeHTML(C.st.roll_number)}</strong> &nbsp;|&nbsp; ${L("আইডি:")} <strong>${escapeHTML(C.st.student_id)}</strong><br>
           ${escapeHTML(g.exam)}${g.session ? " — "+escapeHTML(g.session) : ""}
         </p>${picker}
+        ${g.merit ? `<div style="margin:12px 0;padding:12px 15px;border-radius:12px;background:#fff7d6;border:1px solid #f0d77b;color:#6b4b00;font-weight:700;text-align:center">🏆 শ্রেণিতে মেধাস্থান: ${bnN(g.merit.rank)} / ${bnN(g.merit.count)}</div>` : ""}
         <table class="result-table">
           <thead><tr><th>${L("ক্রম")}</th><th>${L("বিষয়")}</th><th>${L("পূর্ণমান")}</th><th>${L("প্রাপ্ত নম্বর")}</th><th>${L("ফল")}</th></tr></thead>
           <tbody>${rowsHtml}</tbody>

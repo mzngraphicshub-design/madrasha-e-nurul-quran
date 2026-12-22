@@ -3224,6 +3224,27 @@ function loadProfile(){
    RESULTS
 ===================================================== */
 
+
+/* Class merit: একই শ্রেণি + সেশন + পরীক্ষা অনুযায়ী মোট প্রাপ্ত নম্বর */
+async function mnqGetClassMerit(student, session, examKey, client){
+  if(!student || !student.class_id || !session || !examKey) return null;
+  const dbx=client || db;
+  const sr=await dbx.from("students").select("student_id,class_id").eq("class_id",student.class_id);
+  if(sr.error) throw sr.error;
+  const ids=(sr.data||[]).map(x=>String(x.student_id)).filter(Boolean);
+  if(!ids.length) return null;
+  const rr=await dbx.from("results").select("student_id,marks,published,published_at").in("student_id",ids).eq("session",session).eq("exam_name",examKey).eq("published",true);
+  if(rr.error) throw rr.error;
+  const now=Date.now(), totals={};
+  (rr.data||[]).filter(r=>r.published===true && (!r.published_at || new Date(r.published_at).getTime()<=now)).forEach(r=>{const id=String(r.student_id); totals[id]=(totals[id]||0)+Number(r.marks||0);});
+  const ranked=Object.entries(totals).sort((a,b)=>b[1]-a[1]);
+  const mine=String(student.student_id);
+  if(!(mine in totals)) return null;
+  let rank=0,last=null;
+  for(let i=0;i<ranked.length;i++){ if(last===null || ranked[i][1]!==last) rank=i+1; if(ranked[i][0]===mine) return {rank,total:totals[mine],count:ranked.length}; last=ranked[i][1]; }
+  return null;
+}
+
 async function loadResults(){
 
     const box = document.getElementById("studentResults");
@@ -3268,11 +3289,19 @@ async function loadResults(){
         return;
     }
 
+    const meritCache={};
+    for(const r of rows){
+        const key=String(r.session||"")+"||"+String(r.exam_name||r.exam||"");
+        if(!(key in meritCache)){ try{ meritCache[key]=await mnqGetClassMerit(currentStudent || {student_id:String(studentId()),class_id:currentStudent?.class_id},r.session,r.exam_name||r.exam,db); }catch(e){ console.warn("Merit position:",e); meritCache[key]=null; } }
+        r.__meritPosition=meritCache[key] ? (meritCache[key].rank+" / "+meritCache[key].count) : "-";
+    }
+
     renderTable(
         "studentResults",
         rows,
         [
             { label:"পরীক্ষা", value:r => r.exam_name || r.exam || "-" },
+            { label:"শ্রেণিতে মেধাস্থান", value:r => r.__meritPosition || "-" },
             { label:"বিষয়", value:r => r.subject_name || subjectMap[String(r.subject_id)] || r.subject || "-" },
             { label:"প্রাপ্ত নম্বর", value:r => r.marks ?? "-" },
             { label:"গ্রেড", value:r => r.grade || "-" },

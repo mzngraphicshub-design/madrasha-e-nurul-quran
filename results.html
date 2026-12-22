@@ -5140,6 +5140,7 @@ async function searchPublishedResult(){
         }
 
         const result = await buildResultSummary(rows,student);
+        try{ result.merit=await mnqGetClassMerit(student,session,examKey,db); }catch(me){ console.warn("Merit position:",me); result.merit=null; }
 
         renderSearchResult(result,session,examKey);
 
@@ -5160,6 +5161,27 @@ async function searchPublishedResult(){
 
 }
 
+
+
+/* Class merit: একই শ্রেণি + সেশন + পরীক্ষা অনুযায়ী মোট প্রাপ্ত নম্বর */
+async function mnqGetClassMerit(student, session, examKey, client){
+  if(!student || !student.class_id || !session || !examKey) return null;
+  const dbx=client || db;
+  const sr=await dbx.from("students").select("student_id,class_id").eq("class_id",student.class_id);
+  if(sr.error) throw sr.error;
+  const ids=(sr.data||[]).map(x=>String(x.student_id)).filter(Boolean);
+  if(!ids.length) return null;
+  const rr=await dbx.from("results").select("student_id,marks,published,published_at").in("student_id",ids).eq("session",session).eq("exam_name",examKey).eq("published",true);
+  if(rr.error) throw rr.error;
+  const now=Date.now(), totals={};
+  (rr.data||[]).filter(r=>r.published===true && (!r.published_at || new Date(r.published_at).getTime()<=now)).forEach(r=>{const id=String(r.student_id); totals[id]=(totals[id]||0)+Number(r.marks||0);});
+  const ranked=Object.entries(totals).sort((a,b)=>b[1]-a[1]);
+  const mine=String(student.student_id);
+  if(!(mine in totals)) return null;
+  let rank=0,last=null;
+  for(let i=0;i<ranked.length;i++){ if(last===null || ranked[i][1]!==last) rank=i+1; if(ranked[i][0]===mine) return {rank,total:totals[mine],count:ranked.length}; last=ranked[i][1]; }
+  return null;
+}
 
 /* =========================================================
    RESULT SUMMARY
@@ -5242,6 +5264,7 @@ function renderSearchResult(result,session,examKey){
                 ${escapeHTML(t("lbl_student_id"))}: <strong>${escapeHTML(student?.student_id || "")}</strong> &nbsp;|&nbsp;
                 ${escapeHTML(translateExamKeyForDisplay(examKey))}
             </div>
+            ${result.merit ? `<div style="margin:12px 0;padding:12px 15px;border-radius:10px;background:#fff7d6;border:1px solid #f0d77b;color:#6b4b00;font-weight:700;text-align:center">🏆 শ্রেণিতে মেধাস্থান: ${formatNumber(result.merit.rank)} / ${formatNumber(result.merit.count)}</div>` : ""}
             <div class="table-wrap">
                 <table>
                     <thead>
@@ -5394,6 +5417,11 @@ async function printAllResults(){
          */
 
         let html = "";
+        const meritMap={};
+        const totals={};
+        results.forEach(r=>{ const id=String(r.student_id); totals[id]=(totals[id]||0)+Number(r.marks||0); });
+        const ranked=Object.entries(totals).sort((a,b)=>b[1]-a[1]);
+        let last=null,rank=0; ranked.forEach((x,i)=>{ if(last===null || x[1]!==last) rank=i+1; meritMap[x[0]]={rank,count:ranked.length}; last=x[1]; });
 
         for(const student of students){
 
@@ -5402,6 +5430,7 @@ async function printAllResults(){
             );
 
             const result = await buildResultSummary(studentResults,student);
+            result.merit=meritMap[String(student.student_id)] || null;
 
             html += buildIndividualPrintHTML(result,session,examKey,publishedOnly);
 
@@ -5497,6 +5526,7 @@ async function printIndividualResult(studentId){
         }
 
         const result = await buildResultSummary(data,student);
+        try{ result.merit=await mnqGetClassMerit(student,session,examKey,db); }catch(me){ console.warn("Merit position:",me); result.merit=null; }
 
         $("printArea").innerHTML =
             buildIndividualPrintHTML(result,session,examKey,true);
@@ -5570,6 +5600,7 @@ function buildIndividualPrintHTML(result,session,examKey,publishedOnly = true){
                 <div><strong>${escapeHTML(t("print_session"))}:</strong> ${escapeHTML(session)}</div>
                 <div><strong>${escapeHTML(t("print_marksheet_id"))}:</strong> ${escapeHTML(marksheetId)}</div>
             </div>
+            ${result.merit ? `<div style="margin:8px 0 12px;padding:9px 12px;border:1px solid #d8b94b;background:#fff8df;text-align:center;font-weight:bold">শ্রেণিতে মেধাস্থান: ${formatNumber(result.merit.rank)} / ${formatNumber(result.merit.count)}</div>` : ""}
 
             <table class="print-table">
                 <thead>
