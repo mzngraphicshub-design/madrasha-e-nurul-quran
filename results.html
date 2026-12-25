@@ -1240,6 +1240,30 @@ tr:hover td{
         background:#eeeeee !important;
     }
 
+    /* Class-wise consolidated result PDF */
+    .class-summary-page{
+        page-break-after:auto !important;
+        font-family:"Bornomala","Noto Sans Bengali",serif;
+    }
+    .class-summary-page .print-header{margin-bottom:6px;padding-bottom:5px}
+    .class-summary-page .print-header h1{font-size:20px}
+    .class-summary-page .print-header h2{font-size:13px}
+    .class-summary-page .print-title{margin:5px 0;font-size:15px;font-weight:800}
+    .class-summary-page .summary-meta{display:flex;justify-content:center;gap:18px;flex-wrap:wrap;font-size:10px;margin:5px 0 8px}
+    .class-summary-table{width:100%;border-collapse:collapse;table-layout:auto}
+    .class-summary-table thead{display:table-header-group}
+    .class-summary-table tfoot{display:table-footer-group}
+    .class-summary-table tr{break-inside:avoid;page-break-inside:avoid}
+    .class-summary-table th,.class-summary-table td{border:1px solid #444;padding:3px 4px;font-size:8px;text-align:center;vertical-align:middle}
+    .class-summary-table th{background:#e8eef5 !important;font-weight:800}
+    .class-summary-table .student-name{text-align:left;min-width:95px;white-space:nowrap}
+    .class-summary-table .status-pass{font-weight:800}
+    .class-summary-table .status-fail{font-weight:800}
+    .class-summary-table .status-pending{font-weight:700}
+    .class-summary-footer{display:flex;justify-content:space-between;gap:10px;margin-top:10px;font-size:9px}
+    .class-summary-sign{display:flex;justify-content:space-between;margin-top:28px;font-size:10px}
+    .class-summary-sign div{width:150px;text-align:center;border-top:1px solid #111;padding-top:4px}
+
     .print-table .left{
         text-align:left;
     }
@@ -2070,6 +2094,11 @@ tr:hover td{
                             <span data-i18n="btn_print_class_menu">Print Class (Unique Marksheet / Student)</span>
                         </button>
 
+                        <button onclick="closeAllCardMenus();printClassSummaryPDF();">
+                            <i class="fa-solid fa-file-pdf"></i>
+                            <span data-i18n="btn_class_summary_pdf">Class-wise All Students Result PDF</span>
+                        </button>
+
                         <button onclick="closeAllCardMenus();printBlankMarksheet();">
                             <i class="fa-solid fa-file"></i>
                             <span data-i18n="btn_blank_marksheet">Blank Marksheet</span>
@@ -2163,6 +2192,14 @@ tr:hover td{
 
                     <i class="fa-solid fa-print"></i>
                     <span data-i18n="btn_print_class_result">Print Class Result / Save PDF</span>
+
+                </button>
+
+                <button class="btn btn-success"
+                        onclick="printClassSummaryPDF()">
+
+                    <i class="fa-solid fa-file-pdf"></i>
+                    <span data-i18n="btn_class_summary_pdf">Class-wise All Students Result PDF</span>
 
                 </button>
 
@@ -2358,6 +2395,7 @@ bn:{
     btn_search_result:"Search Result",
     btn_clear:"Clear",
     btn_print_class_result:"Print Class Result / Save PDF",
+    btn_class_summary_pdf:"শ্রেণিভিত্তিক সকল শিক্ষার্থীর ফলাফল PDF",
     btn_print_class_menu:"Print Class (Unique Marksheet / Student)",
     btn_blank_marksheet:"Blank Marksheet",
     btn_edit:"Edit",
@@ -2524,6 +2562,7 @@ en:{
     btn_search_result:"Search Result",
     btn_clear:"Clear",
     btn_print_class_result:"Print Class Result / Save PDF",
+    btn_class_summary_pdf:"Class-wise All Students Result PDF",
     btn_print_class_menu:"Print Class (Unique Marksheet / Student)",
     btn_blank_marksheet:"Blank Marksheet",
     btn_edit:"Edit",
@@ -2690,6 +2729,7 @@ ar:{
     btn_search_result:"بحث عن نتيجة",
     btn_clear:"مسح",
     btn_print_class_result:"طباعة نتيجة الصف / حفظ PDF",
+    btn_class_summary_pdf:"PDF نتائج جميع طلاب الصف",
     btn_print_class_menu:"طباعة الصف (كشف درجات فريد لكل طالب)",
     btn_blank_marksheet:"كشف درجات فارغ",
     btn_edit:"تعديل",
@@ -5335,6 +5375,197 @@ function buildMarksheetId(studentId,examKey,session){
 
     return `MNQ-${studentId}-${code}`;
 
+}
+
+
+/* =========================================================
+   CLASS-WISE CONSOLIDATED RESULT PDF — ALL STUDENTS IN ONE LIST
+   Existing individual marksheet printing remains unchanged.
+========================================================= */
+
+async function printClassSummaryPDF(){
+
+    const session = $("printSession").value;
+    const classId = $("printClass").value;
+    const exam    = $("printExam").value;
+    const month   = $("printMonth").value;
+    const publishedOnly = $("printPublishedOnly").checked;
+
+    if(!session || !classId || !exam){
+        toast("PDF তৈরির জন্য Session, Class এবং Exam নির্বাচন করুন।","warning");
+        return;
+    }
+
+    const examKey = getExamKey(exam,month);
+    if(!examKey){
+        toast(t("msg_select_month_monthly"),"warning");
+        return;
+    }
+
+    showLoading("Preparing Class-wise Result PDF...");
+
+    try{
+        const students = await getTargetStudentsForPrint(classId,session);
+        if(!students.length){
+            toast("এই Class-এ কোনো Student পাওয়া যায়নি।","warning");
+            return;
+        }
+
+        let classSubjects = allSubjects
+            .filter(subject => String(subject.class_id) === String(dbId(classId)))
+            .sort((a,b) => Number(a.id)-Number(b.id));
+
+        if(!classSubjects.length){
+            const {data,error} = await db.from("subjects").select("*").eq("class_id",dbId(classId)).order("id");
+            if(error) throw error;
+            classSubjects = (data || []).map(normalizeSubjectClass);
+        }
+        if(!classSubjects.length){
+            toast("এই Class-এর কোনো Subject পাওয়া যায়নি।","warning");
+            return;
+        }
+
+        const studentIds = students.map(student => String(student.student_id)).filter(Boolean);
+        if(!studentIds.length) throw new Error("Student ID পাওয়া যায়নি।");
+
+        let query = db.from("results")
+            .select("student_id,subject_id,marks,published,published_at")
+            .in("student_id",studentIds)
+            .eq("session",session)
+            .eq("exam_name",examKey);
+
+        if(publishedOnly){
+            query = query.eq("published",true)
+                .or(`published_at.is.null,published_at.lte.${new Date().toISOString()}`);
+        }
+
+        const {data,error} = await query;
+        if(error) throw error;
+        const resultRows = data || [];
+
+        if(!resultRows.length){
+            toast(publishedOnly
+                ? "এই Class-এর কোনো কার্যকর Published Result পাওয়া যায়নি।"
+                : "এই Class-এর কোনো Result পাওয়া যায়নি।","warning");
+            return;
+        }
+
+        const resultMap = {};
+        const totalMap = {};
+        resultRows.forEach(row => {
+            const studentId = String(row.student_id);
+            const subjectId = String(row.subject_id);
+            (resultMap[studentId] ||= {})[subjectId] = row;
+            totalMap[studentId] = (totalMap[studentId] || 0) + Number(row.marks || 0);
+        });
+
+        // Competition ranking: সমান মোট নম্বরে একই মেধাক্রম।
+        const ranked = Object.entries(totalMap).sort((a,b) => b[1]-a[1]);
+        const rankMap = {};
+        let lastTotal = null, currentRank = 0;
+        ranked.forEach((entry,index) => {
+            if(lastTotal === null || entry[1] !== lastTotal) currentRank = index + 1;
+            rankMap[entry[0]] = currentRank;
+            lastTotal = entry[1];
+        });
+
+        let passCount = 0, failCount = 0, pendingCount = 0;
+        const subjectHeaders = classSubjects.map(subject =>
+            `<th>${escapeHTML(getSubjectName(subject))}<br><small>(${getFullMark(subject)})</small></th>`
+        ).join("");
+
+        const rowsHTML = students.map((student,index) => {
+            const sid = String(student.student_id);
+            const marks = resultMap[sid] || {};
+            let obtained = 0, fullTotal = 0, failed = 0, entered = 0;
+            const cells = classSubjects.map(subject => {
+                const full = getFullMark(subject);
+                const pass = getPassMark(subject);
+                fullTotal += full;
+                const row = marks[String(subject.id)];
+                if(!row) return `<td>—</td>`;
+                const mark = Number(row.marks || 0);
+                entered++;
+                obtained += mark;
+                if(mark < pass) failed++;
+                return `<td>${formatNumber(mark)}</td>`;
+            }).join("");
+
+            let statusText = "ফলাফল নেই", statusClass = "status-pending", percentText = "—", gradeText = "—", rankText = "—";
+            if(entered > 0){
+                const percentage = fullTotal ? obtained/fullTotal*100 : 0;
+                percentText = percentage.toFixed(1)+"%";
+                gradeText = getGrade(percentage,failed);
+                if(entered === classSubjects.length){
+                    if(failed === 0){ passCount++; statusText = "PASS"; statusClass = "status-pass"; }
+                    else { failCount++; statusText = "FAIL"; statusClass = "status-fail"; }
+                }else{
+                    pendingCount++;
+                    statusText = "অসম্পূর্ণ";
+                    statusClass = "status-pending";
+                }
+                rankText = rankMap[sid] ? formatNumber(rankMap[sid]) : "—";
+            }else{
+                pendingCount++;
+            }
+
+            return `<tr>
+                <td>${index+1}</td>
+                <td>${escapeHTML(student.roll_number || "—")}</td>
+                <td>${escapeHTML(student.student_id || "—")}</td>
+                <td class="student-name">${escapeHTML(student.name || "")}</td>
+                ${cells}
+                <td><strong>${entered ? formatNumber(obtained) : "—"}</strong></td>
+                <td>${percentText}</td>
+                <td>${gradeText}</td>
+                <td class="${statusClass}">${statusText}</td>
+                <td><strong>${rankText}</strong></td>
+            </tr>`;
+        }).join("");
+
+        const className = getClassName(classId);
+        const html = `<div class="print-page class-summary-page">
+            <div class="print-header">
+                <img src="img/logo.png" onerror="this.style.display='none'">
+                <h1>${escapeHTML(t("brand_title"))}</h1>
+                <h2>ভল্লবপুর, দিঘলী, চন্দ্রগঞ্জ, লক্ষ্মীপুর</h2>
+                <p>CLASS-WISE CONSOLIDATED RESULT</p>
+            </div>
+            <div class="print-title">${escapeHTML(translateExamKeyForDisplay(examKey))} — শ্রেণিভিত্তিক পূর্ণাঙ্গ ফলাফল</div>
+            <div class="summary-meta">
+                <span><strong>শ্রেণি:</strong> ${escapeHTML(className)}</span>
+                <span><strong>শিক্ষাবর্ষ:</strong> ${escapeHTML(session)}</span>
+                <span><strong>মোট শিক্ষার্থী:</strong> ${students.length}</span>
+                <span><strong>মোট বিষয়:</strong> ${classSubjects.length}</span>
+                <span><strong>Result:</strong> ${publishedOnly ? "Published" : "All / Draft"}</span>
+            </div>
+            <table class="class-summary-table">
+                <thead><tr>
+                    <th>#</th><th>রোল</th><th>Student ID</th><th>শিক্ষার্থীর নাম</th>
+                    ${subjectHeaders}
+                    <th>মোট</th><th>%</th><th>গ্রেড</th><th>ফলাফল</th><th>মেধাক্রম</th>
+                </tr></thead>
+                <tbody>${rowsHTML}</tbody>
+            </table>
+            <div class="class-summary-footer">
+                <span>মোট: ${students.length} জন</span>
+                <span>PASS: ${passCount}</span>
+                <span>FAIL: ${failCount}</span>
+                <span>অসম্পূর্ণ / ফলাফল নেই: ${pendingCount}</span>
+                <span>প্রিন্ট: ${new Date().toLocaleDateString("bn-BD")}</span>
+            </div>
+            <div class="class-summary-sign"><div>শ্রেণি শিক্ষক</div><div>অফিস</div><div>অধ্যক্ষ</div></div>
+        </div>`;
+
+        $("printArea").innerHTML = html;
+        setTimeout(() => window.print(),300);
+
+    }catch(error){
+        console.error(error);
+        toast("Class PDF তৈরি করা যায়নি: " + escapeHTML(error.message || String(error)),"error");
+    }finally{
+        hideLoading();
+    }
 }
 
 
