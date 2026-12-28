@@ -2337,19 +2337,16 @@ async function checkResult(){
     const clean = v => String(v ?? "").trim();
 
     try{
-        let student = null, lookupError = null;
-        for(const rollColumn of ["roll_number","roll_no","roll"]){
-            const response = await supabaseClient.from("students").select("*")
-                .eq(rollColumn, roll).eq("student_id", studentId).maybeSingle();
-            if(!response.error && response.data){ student = response.data; break; }
-            if(response.error) lookupError = response.error;
-        }
+        const found = await supabaseClient.rpc("get_result_student", {
+            p_roll: roll,
+            p_student_id: studentId
+        });
+        if(found.error) throw found.error;
+        const student = found.data;
         if(!student){
-            if(lookupError) console.warn("Student lookup:", lookupError);
-            msg.innerHTML = "<p style='color:#ffd447;margin-top:10px'>এই রোল নম্বর ও আইডির শিক্ষার্থী পাওয়া যায়নি।</p>";
+            msg.innerHTML = "<p style='color:#ffd447;margin-top:10px'>এই রোল নম্বর ও আইডির শিক্ষার্থী পাওয়া যায়নি।</p>";
             return;
         }
-
         const studentKeys = [...new Set([student.id, student.student_id]
             .filter(v => v !== null && v !== undefined && clean(v) !== "").map(clean))];
         if(!studentKeys.length){
@@ -2387,46 +2384,9 @@ async function checkResult(){
         }
 
         const meritMap = {};
-        if(student.class_id !== null && student.class_id !== undefined){
-            const classmates = await supabaseClient.from("students").select("id,student_id").eq("class_id", student.class_id);
-            if(!classmates.error && classmates.data?.length){
-                const aliasToStudent = {}, allKeys = [];
-                classmates.data.forEach(st => {
-                    const canonical = clean(st.student_id || st.id);
-                    [st.id, st.student_id].forEach(k => {
-                        if(k !== null && k !== undefined && clean(k)){
-                            aliasToStudent[clean(k)] = canonical;
-                            allKeys.push(clean(k));
-                        }
-                    });
-                });
-                const uniqueKeys = [...new Set(allKeys)];
-                const combos = [...new Set(data.map(r => clean(r.session)+"||"+clean(r.exam_name || r.exam)))];
-                for(const combo of combos){
-                    const split = combo.indexOf("||");
-                    const session = combo.slice(0, split), exam = combo.slice(split+2);
-                    const classResults = await supabaseClient.from("results")
-                        .select("student_id,marks,published,published_at")
-                        .in("student_id", uniqueKeys).eq("session", session)
-                        .eq("exam_name", exam).eq("published", true);
-                    if(classResults.error) continue;
-                    const totals = {};
-                    (classResults.data || []).forEach(r => {
-                        const at = r.published_at ? new Date(r.published_at).getTime() : 0;
-                        if(at && (!Number.isFinite(at) || at > now)) return;
-                        const canonical = aliasToStudent[clean(r.student_id)];
-                        if(canonical) totals[canonical] = (totals[canonical] || 0) + Number(r.marks || 0);
-                    });
-                    const ranked = Object.entries(totals).sort((a,b)=>b[1]-a[1]);
-                    let last = null, rank = 0;
-                    ranked.forEach((entry,i)=>{
-                        if(last === null || entry[1] !== last) rank = i+1;
-                        meritMap[combo+"||"+entry[0]] = rank+" / "+ranked.length;
-                        last = entry[1];
-                    });
-                }
-            }
-        }
+        Object.entries(student.merit || {}).forEach(([combo, rank]) => {
+            meritMap[combo+"||"+clean(student.student_id || student.id)] = rank;
+        });
         showResult(data, student, subjectMap, classLabel, meritMap);
     }catch(error){
         console.error("Result Search Error:", error);
