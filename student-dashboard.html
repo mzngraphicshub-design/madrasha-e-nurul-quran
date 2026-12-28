@@ -3303,49 +3303,26 @@ async function loadResults(){
         return;
     }
 
-    const response = await db
-        .from("results")
-        .select("*")
-        .in("student_id", studentKeys)
-        .order("id",{ascending:false});
-
-    if(response.error){
-
-        box.innerHTML = `<div class="student-empty">ফলাফল এখনো প্রকাশিত হয়নি।</div>`;
-
-        return;
-    }
-
-    const now = Date.now();
-
-    const rows = (response.data || []).filter(r => {
-        const isPublished = r.published === true || r.published === "true";
-        const publishTime = r.published_at ? new Date(r.published_at).getTime() : 0;
-        return isPublished && (!publishTime || (Number.isFinite(publishTime) && publishTime <= now));
+    const response = await db.rpc("get_student_results", {
+        p_student_id: String(currentStudent?.student_id || studentId()),
+        p_phone: String(currentStudent?.mobile || currentStudent?.phone || "")
     });
 
-    let subjectMap = {};
-
-    try{
-        const sj = await db.from("subjects").select("*");
-        (sj.data || []).forEach(x => {
-            subjectMap[String(x.id)] = x.subject_name || x.name || x.title || "";
-        });
-    }catch(e){}
-
-    if(!rows.length){
-
-        box.innerHTML = `<div class="student-empty"><i class="fa-regular fa-folder-open"></i> ফলাফল এখনো প্রকাশিত হয়নি।</div>`;
-
+    if(response.error){
+        console.error("Result load:", response.error);
+        box.innerHTML = `<div class="student-empty">ফলাফল লোড করা যায়নি।</div>`;
         return;
     }
 
-    const meritCache={};
-    for(const r of rows){
-        const key=String(r.session||"")+"||"+String(r.exam_name||r.exam||"");
-        if(!(key in meritCache)){ try{ meritCache[key]=await mnqGetClassMerit(currentStudent || {student_id:String(studentId()),class_id:currentStudent?.class_id},r.session,r.exam_name||r.exam,db); }catch(e){ console.warn("Merit position:",e); meritCache[key]=null; } }
-        r.__meritPosition=meritCache[key] ? (meritCache[key].rank+" / "+meritCache[key].count) : "-";
+    const rows = (response.data || []).slice().reverse();
+    const subjectMap = {};
+
+    if(!rows.length){
+        box.innerHTML = `<div class="student-empty"><i class="fa-regular fa-folder-open"></i> ফলাফল এখনো প্রকাশিত হয়নি।</div>`;
+        return;
     }
+
+    rows.forEach(r => { r.__meritPosition = r.merit || "-"; });
 
     renderTable(
         "studentResults",

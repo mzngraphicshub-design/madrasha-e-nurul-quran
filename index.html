@@ -2347,46 +2347,22 @@ async function checkResult(){
             msg.innerHTML = "<p style='color:#ffd447;margin-top:10px'>এই রোল নম্বর ও আইডির শিক্ষার্থী পাওয়া যায়নি।</p>";
             return;
         }
-        const studentKeys = [...new Set([student.id, student.student_id]
-            .filter(v => v !== null && v !== undefined && clean(v) !== "").map(clean))];
-        if(!studentKeys.length){
-            msg.innerHTML = "<p style='color:#ffd447;margin-top:10px'>শিক্ষার্থীর Database ID পাওয়া যায়নি।</p>";
-            return;
-        }
-
-        const resultResponse = await supabaseClient.from("results").select("*")
-            .in("student_id", studentKeys).order("id", {ascending:true});
-        if(resultResponse.error) throw resultResponse.error;
-
-        const now = Date.now();
-        const data = (resultResponse.data || []).filter(r => {
-            const published = r.published === true || r.published === "true";
-            const publishTime = r.published_at ? new Date(r.published_at).getTime() : 0;
-            return published && (!publishTime || (Number.isFinite(publishTime) && publishTime <= now));
-        });
+        const data = student.results || [];
         if(!data.length){
-            msg.innerHTML = "<p style='color:#ffd447;margin-top:10px'>এই শিক্ষার্থীর কোনো প্রকাশিত ফলাফল পাওয়া যায়নি। Draft ফলাফল হলে Admin থেকে Publish করতে হবে।</p>";
+            msg.innerHTML = "<p style='color:#ffd447;margin-top:10px'>এই শিক্ষার্থীর কোনো প্রকাশিত ফলাফল পাওয়া যায়নি।</p>";
             return;
         }
-
-        const subjectIds = [...new Set(data.map(r => r.subject_id).filter(v => v !== null && v !== undefined && clean(v) !== ""))];
-        const subjectMap = {};
-        if(subjectIds.length){
-            const sj = await supabaseClient.from("subjects").select("*").in("id", subjectIds);
-            if(!sj.error) (sj.data || []).forEach(x => subjectMap[clean(x.id)] = x.subject_name || x.name || x.title || x.subject || "");
-            else console.warn("Subject lookup:", sj.error);
-        }
-
-        let classLabel = student.class_name || student.class || student.class_title || "";
+        let classLabel = student.class_name || "";
         if(!classLabel && student.class_id !== null && student.class_id !== undefined){
             const cr = await supabaseClient.from("classes").select("name").eq("id", student.class_id).maybeSingle();
             if(!cr.error && cr.data) classLabel = cr.data.name || "";
         }
-
+        const subjectMap = {};
         const meritMap = {};
-        Object.entries(student.merit || {}).forEach(([combo, rank]) => {
-            meritMap[combo+"||"+clean(student.student_id || student.id)] = rank;
+        data.forEach(r => {
+            meritMap[clean(r.session)+"||"+clean(r.exam_name || r.exam)+"||"+clean(student.student_id || student.id)] = r.merit;
         });
+        msg.innerHTML = "";
         showResult(data, student, subjectMap, classLabel, meritMap);
     }catch(error){
         console.error("Result Search Error:", error);
