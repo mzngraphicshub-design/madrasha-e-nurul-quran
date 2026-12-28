@@ -410,6 +410,47 @@ a{
     height:60px;
   }
 }
+
+/* ===== ANIMATION / UI ===== */
+.password-toggle{-webkit-tap-highlight-color:transparent;border-radius:50%;right:12px;width:36px;height:36px;display:flex;align-items:center;justify-content:center;}
+.password-toggle i{position:static;transform:none;}
+
+@keyframes riseIn{from{opacity:0;transform:translateY(22px)}to{opacity:1;transform:none}}
+@keyframes floatY{0%,100%{transform:translateY(0)}50%{transform:translateY(-7px)}}
+@keyframes ring{0%{transform:scale(1);opacity:.7}100%{transform:scale(1.35);opacity:0}}
+@keyframes drift{from{transform:translate(0,0)}to{transform:translate(40px,30px)}}
+@keyframes shine{0%,60%{left:-60%}100%{left:130%}}
+@keyframes shake{0%,100%{transform:none}25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
+
+body:before{animation:drift 9s ease-in-out infinite alternate;}
+body:after{animation:drift 12s ease-in-out infinite alternate-reverse;}
+
+.logo-wrap{position:relative;animation:riseIn .6s ease backwards,floatY 4s ease-in-out .6s infinite;}
+.logo-wrap:after{content:"";position:absolute;inset:0;border-radius:50%;border:2px solid rgba(74,156,255,.55);animation:ring 2.6s ease-out infinite;pointer-events:none;}
+.brand h1{animation:riseIn .6s ease .1s backwards;}
+.brand p{animation:riseIn .6s ease .2s backwards;}
+.login-shell{animation:riseIn .7s ease .25s backwards;}
+
+.panel.active > *{animation:riseIn .45s ease backwards;}
+.panel.active > :nth-child(2){animation-delay:.07s;}
+.panel.active > :nth-child(3){animation-delay:.14s;}
+.panel.active > :nth-child(4){animation-delay:.2s;}
+
+.tab:active,.passkey:active,.primary:active{transform:scale(.97);}
+.field input:focus{background:rgba(255,255,255,.09);}
+.field:focus-within > i{color:#9cc8ff;}
+
+.primary{position:relative;overflow:hidden;}
+.primary:after{content:"";position:absolute;top:0;left:-60%;width:45%;height:100%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.28),transparent);animation:shine 3.5s ease-in-out infinite;pointer-events:none;}
+
+.passkey{transition:.2s;}
+.passkey:hover{background:rgba(34,103,210,.22);}
+.message.error{animation:shake .35s ease;}
+.message.success{animation:riseIn .35s ease;}
+
+@media (prefers-reduced-motion:reduce){
+  *,*:before,*:after{animation:none!important;transition:none!important;}
+}
 </style>
 </head>
 
@@ -1854,6 +1895,13 @@ document
 ===================================================== */
 
 (function initLoginPage(){
+
+  // Homepage er "Student Login" theke ashle Student tab khulbe.
+  if(new URLSearchParams(location.search).get("role")==="student"){
+    const studentTab=document.querySelector('.tab[data-role="student"]');
+    if(studentTab) studentTab.click();
+    return;
+  }
 
   // শিক্ষক লগইন থেকে ফিরে এলে Teacher tab-ই প্রথমে দেখাবে।
   try{
