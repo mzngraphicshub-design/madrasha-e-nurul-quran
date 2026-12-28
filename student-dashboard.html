@@ -3229,9 +3229,9 @@ function loadProfile(){
 async function mnqGetClassMerit(student, session, examKey, client){
   if(!student || !student.class_id || !session || !examKey) return null;
   const dbx=client || db;
-  const sr=await dbx.from("students").select("student_id,class_id").eq("class_id",student.class_id);
+  const sr=await dbx.from("students").select("id,student_id,class_id").eq("class_id",student.class_id);
   if(sr.error) throw sr.error;
-  const ids=(sr.data||[]).map(x=>String(x.student_id)).filter(Boolean);
+  const ids=[...new Set((sr.data||[]).flatMap(x=>[x.id,x.student_id]).filter(v=>v!==null&&v!==undefined&&String(v).trim()!=="").map(String))];
   if(!ids.length) return null;
   const rr=await dbx.from("results").select("student_id,marks,published,published_at").in("student_id",ids).eq("session",session).eq("exam_name",examKey).eq("published",true);
   if(rr.error) throw rr.error;
@@ -3251,12 +3251,28 @@ async function loadResults(){
 
     box.innerHTML = `<div class="loading">ফলাফল লোড হচ্ছে...</div>`;
 
-    /* শুধু প্রকাশিত এবং প্রকাশের তারিখ এসে গেছে এমন ফলাফল দেখাবে */
+    /*
+      পুরোনো ও নতুন দুই ধরনের Result student_id সংরক্ষণ সমর্থন:
+      - students.id
+      - students.student_id
+      আগে শুধু students.student_id দিয়ে খোঁজার কারণে অনেক Result বাদ পড়ত।
+    */
+    const studentKeys = [...new Set([
+        currentStudent?.id,
+        currentStudent?.student_id,
+        studentId()
+    ].filter(v => v !== undefined && v !== null && String(v).trim() !== "")
+     .map(v => String(v).trim()))];
+
+    if(!studentKeys.length){
+        box.innerHTML = `<div class="student-empty">শিক্ষার্থীর আইডি পাওয়া যায়নি। আবার লগইন করুন।</div>`;
+        return;
+    }
+
     const response = await db
         .from("results")
         .select("*")
-        .eq("student_id", String(studentId()))
-        .eq("published", true)
+        .in("student_id", studentKeys)
         .order("id",{ascending:false});
 
     if(response.error){
@@ -3268,10 +3284,11 @@ async function loadResults(){
 
     const now = Date.now();
 
-    const rows = (response.data || []).filter(r =>
-        r.published === true &&
-        (!r.published_at || new Date(r.published_at).getTime() <= now)
-    );
+    const rows = (response.data || []).filter(r => {
+        const isPublished = r.published === true || r.published === "true";
+        const publishTime = r.published_at ? new Date(r.published_at).getTime() : 0;
+        return isPublished && (!publishTime || (Number.isFinite(publishTime) && publishTime <= now));
+    });
 
     let subjectMap = {};
 
