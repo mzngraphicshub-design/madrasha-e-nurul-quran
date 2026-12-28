@@ -2375,24 +2375,39 @@ function showResult(results, student, subjectMap = {}, classLabel = "", meritMap
     const modal = document.getElementById("resultModal");
     const content = document.getElementById("resultContent");
     const clean = v => String(v ?? "").trim();
-    let total = 0, count = 0, rows = "";
-
-    results.forEach((r,index)=>{
-        const subject = r.subject_name || subjectMap[clean(r.subject_id)] ||
-            r.subject || r.subjectName || "বিষয়";
-        const marks = r.marks ?? r.mark ?? r.total_marks ?? r.score ?? "";
-        const numeric = Number(marks);
-        if(marks !== "" && Number.isFinite(numeric)){ total += numeric; count++; }
-        rows += `<tr><td>${index+1}</td><td>${escapeHTML(subject)}</td><td>${escapeHTML(marks)}</td></tr>`;
+    // প্রতিটি পরীক্ষা + সেশন আলাদা করে দেখানো হয়
+    const groups = new Map();
+    results.forEach(r => {
+        const key = clean(r.session)+"||"+clean(r.exam_name || r.exam);
+        if(!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(r);
     });
 
-    const average = count ? (total/count).toFixed(2) : "০";
-    const first = results[0] || {};
-    const combo = clean(first.session)+"||"+clean(first.exam_name || first.exam);
-    const canonical = clean(student.student_id || student.id);
-    const merit = meritMap[combo+"||"+canonical] || "—";
-    const exams = [...new Set(results.map(r => r.exam_name || r.exam).filter(Boolean))];
-    const sessions = [...new Set(results.map(r => r.session).filter(Boolean))];
+    const blocks = [...groups.values()].map(list => {
+        let total = 0, count = 0;
+        const rows = list.map((r,index) => {
+            const subject = r.subject_name || subjectMap[clean(r.subject_id)] || r.subject || r.subjectName || "বিষয়";
+            const marks = r.marks ?? r.mark ?? r.total_marks ?? r.score ?? "";
+            const numeric = Number(marks);
+            if(marks !== "" && Number.isFinite(numeric)){ total += numeric; count++; }
+            return `<tr><td>${index+1}</td><td>${escapeHTML(subject)}</td><td>${escapeHTML(marks)}</td></tr>`;
+        }).join("");
+        const first = list[0];
+        const average = count ? (total/count).toFixed(2) : "0";
+        return `
+        <p style="color:#718399;line-height:1.8;margin-top:16px">
+            পরীক্ষা: <strong>${escapeHTML(first.exam_name || first.exam || "—")}</strong>
+            &nbsp; | &nbsp; সেশন: <strong>${escapeHTML(first.session || "—")}</strong>
+        </p>
+        <div style="margin:10px 0;padding:10px 12px;border-radius:8px;background:#fff7d6;color:#735400;font-weight:700;text-align:center">
+            🏆 শ্রেণিতে মেধাস্থান: ${escapeHTML(first.merit || "—")}
+        </div>
+        <table class="result-table">
+            <thead><tr><th>ক্রম</th><th>বিষয়</th><th>নম্বর</th></tr></thead>
+            <tbody>${rows}</tbody>
+        </table>
+        <div class="result-total">মোট নম্বর: ${total} &nbsp;&nbsp; | &nbsp;&nbsp; গড়: ${average}</div>`;
+    }).join("");
 
     content.innerHTML = `
         <h2>📊 পরীক্ষার ফলাফল</h2>
@@ -2400,18 +2415,9 @@ function showResult(results, student, subjectMap = {}, classLabel = "", meritMap
             শিক্ষার্থী: <strong>${escapeHTML(student.name || student.student_name || "—")}</strong><br>
             শ্রেণি: <strong>${escapeHTML(classLabel || "—")}</strong><br>
             রোল: <strong>${escapeHTML(student.roll_number ?? student.roll_no ?? student.roll ?? document.getElementById("roll").value)}</strong>
-            &nbsp; | &nbsp; আইডি: <strong>${escapeHTML(student.student_id || document.getElementById("studentId").value)}</strong><br>
-            পরীক্ষা: <strong>${escapeHTML(exams.join(", ") || "—")}</strong>
-            &nbsp; | &nbsp; সেশন: <strong>${escapeHTML(sessions.join(", ") || "—")}</strong>
+            &nbsp; | &nbsp; আইডি: <strong>${escapeHTML(student.student_id || document.getElementById("studentId").value)}</strong>
         </p>
-        <div style="margin:10px 0;padding:10px 12px;border-radius:8px;background:#fff7d6;color:#735400;font-weight:700;text-align:center">
-            🏆 শ্রেণিতে মেধাস্থান: ${escapeHTML(merit)}
-        </div>
-        <table class="result-table">
-            <thead><tr><th>ক্রম</th><th>বিষয়</th><th>নম্বর</th></tr></thead>
-            <tbody>${rows}</tbody>
-        </table>
-        <div class="result-total">মোট নম্বর: ${total} &nbsp;&nbsp; | &nbsp;&nbsp; গড়: ${average}</div>
+        ${blocks}
         <div class="public-result-actions" style="display:flex;justify-content:flex-end;margin-top:14px;">
             <button type="button" class="btn btn-gold" onclick="printPublicResult()">🖨️ ফলাফল প্রিন্ট / PDF</button>
         </div>
