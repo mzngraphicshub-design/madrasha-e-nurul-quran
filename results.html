@@ -198,7 +198,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Bengali:wght@400;500;600;700;800&family=Noto+Naskh+Arabic:wght@400;500;600;700&family=Noto+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link href="https://fonts.googleapis.com/css2?family=Bornomala:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link href="https://fonts.maateen.me/bornomala/font.css" rel="stylesheet">
 
 <link rel="stylesheet"
       href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
@@ -1134,7 +1134,16 @@ tr:hover td{
 
     @page{
         size:A4 landscape;
-        margin:8mm;
+        margin:7mm;
+    }
+
+    /* Bornomala is explicitly applied to every printed Bengali element. */
+    #printArea,
+    #printArea *,
+    .print-page,
+    .print-page *{
+        font-family:"Bornomala", sans-serif !important;
+        font-synthesis:none;
     }
 
     .print-page{
@@ -1142,14 +1151,14 @@ tr:hover td{
         color:#111;
         page-break-after:always;
         position:relative;
-        font-family:"Bornomala","Noto Sans Bengali",sans-serif !important;
-        font-size:13px;
-        line-height:1.55;
+        font-size:17px;
+        line-height:1.65;
+        text-align:initial;
     }
 
     .print-page[dir="rtl"]{
         direction:rtl;
-        font-family:"Noto Naskh Arabic","Bornomala","Noto Sans Bengali",serif !important;
+        font-family:"Bornomala", sans-serif !important;
     }
 
     .print-page[dir="rtl"] .marksheet-id{
@@ -1178,53 +1187,80 @@ tr:hover td{
         position:absolute;
         top:0;
         right:0;
-        font-size:9px;
-        color:#666;
+        font-size:12px;
+        color:#444;
     }
 
     .print-header{
-        text-align:center;
+        display:block;
+        width:100%;
+        text-align:center !important;
         border-bottom:2px solid #111;
-        padding-bottom:8px;
-        margin-bottom:10px;
+        padding-bottom:9px;
+        margin:0 auto 12px;
+        position:relative;
     }
 
     .print-header img{
-        width:55px;
-        height:55px;
+        width:62px;
+        height:62px;
         object-fit:contain;
         float:left;
     }
 
+    .print-header h1,
+    .print-header h2,
+    .print-header p{
+        display:block;
+        width:100%;
+        text-align:center !important;
+        clear:none;
+        margin-left:auto !important;
+        margin-right:auto !important;
+    }
+
     .print-header h1{
-        font-size:27px;
-        margin:0;
+        font-size:34px;
+        line-height:1.35;
+        margin-top:0;
+        margin-bottom:2px;
+        font-weight:800;
     }
 
     .print-header h2{
-        font-size:20px;
-        margin:2px 0;
+        font-size:25px;
+        line-height:1.4;
+        margin:2px auto;
+        font-weight:700;
     }
 
     .print-header p{
-        font-size:14px;
-        margin:0;
+        font-size:19px;
+        line-height:1.4;
+        margin:2px auto 0;
+        font-weight:700;
     }
 
     .print-title{
-        text-align:center;
-        margin:8px 0;
+        display:block;
+        width:100%;
+        text-align:center !important;
+        margin:12px auto;
+        font-size:25px;
+        font-weight:800;
     }
 
     .print-title h3{
-        font-size:22px;
+        font-size:26px;
+        text-align:center !important;
     }
 
     .print-meta{
         display:flex;
         justify-content:space-between;
-        font-size:14px;
-        margin-bottom:8px;
+        gap:12px;
+        font-size:18px;
+        margin-bottom:10px;
     }
 
     .print-table{
@@ -1234,76 +1270,144 @@ tr:hover td{
 
     .print-table th,
     .print-table td{
-        border:1px solid #555;
-        padding:7px 8px;
-        font-size:13px;
+        border:1px solid #444;
+        padding:9px 10px;
+        font-size:17px;
+        line-height:1.5;
         text-align:center;
     }
 
     .print-table th{
         background:#eeeeee !important;
+        font-weight:800;
     }
 
     /* Class-wise consolidated result PDF */
     .class-summary-page{
         page-break-after:auto !important;
-        font-family:"Bornomala","Noto Sans Bengali",serif;
+        font-family:"Bornomala",sans-serif !important;
     }
-    .class-summary-page .print-header{margin-bottom:6px;padding-bottom:5px}
-    .class-summary-page .print-header h1{font-size:25px}
-    .class-summary-page .print-header h2{font-size:17px}
-    .class-summary-page .print-title{margin:7px 0;font-size:20px;font-weight:800}
-    .class-summary-page .summary-meta{display:flex;justify-content:center;gap:18px;flex-wrap:wrap;font-size:13px;margin:7px 0 10px}
-    .class-summary-table{width:100%;border-collapse:collapse;table-layout:auto}
+
+    .class-summary-page .print-header{
+        margin:0 auto 10px;
+        padding-bottom:8px;
+        text-align:center !important;
+    }
+
+    .class-summary-page .print-header h1{
+        font-size:34px;
+        text-align:center !important;
+    }
+
+    .class-summary-page .print-header h2{
+        font-size:25px;
+        text-align:center !important;
+    }
+
+    .class-summary-page .print-header p{
+        font-size:19px;
+        text-align:center !important;
+    }
+
+    .class-summary-page .print-title{
+        display:block;
+        width:100%;
+        text-align:center !important;
+        margin:12px auto;
+        font-size:25px;
+        font-weight:800;
+    }
+
+    .class-summary-page .summary-meta{
+        display:flex;
+        justify-content:center;
+        gap:20px;
+        flex-wrap:wrap;
+        font-size:17px;
+        margin:10px 0 12px;
+        text-align:center;
+    }
+
+    .class-summary-table{
+        width:100%;
+        border-collapse:collapse;
+        table-layout:auto;
+    }
+
     .class-summary-table thead{display:table-header-group}
     .class-summary-table tfoot{display:table-footer-group}
     .class-summary-table tr{break-inside:avoid;page-break-inside:avoid}
-    .class-summary-table th,.class-summary-table td{border:1px solid #444;padding:5px 5px;font-size:11px;text-align:center;vertical-align:middle}
-    .class-summary-table th{background:#e8eef5 !important;font-weight:800}
-    .class-summary-table .student-name{text-align:left;min-width:95px;white-space:nowrap}
-    .class-summary-table .status-pass{font-weight:800}
-    .class-summary-table .status-fail{font-weight:800}
-    .class-summary-table .status-pending{font-weight:700}
-    .class-summary-footer{display:flex;justify-content:space-between;gap:10px;margin-top:12px;font-size:12px}
-    .class-summary-sign{display:flex;justify-content:space-between;margin-top:30px;font-size:13px}
-    .class-summary-sign div{width:150px;text-align:center;border-top:1px solid #111;padding-top:4px}
+
+    .class-summary-table th,
+    .class-summary-table td{
+        border:1px solid #333;
+        padding:7px 6px;
+        font-size:15px;
+        line-height:1.45;
+        text-align:center;
+        vertical-align:middle;
+    }
+
+    .class-summary-table th{
+        background:#e8eef5 !important;
+        font-weight:800;
+    }
+
+    .class-summary-table .student-name{
+        text-align:left;
+        min-width:105px;
+        white-space:nowrap;
+    }
+
+    .class-summary-table .status-pass,
+    .class-summary-table .status-fail{
+        font-weight:800;
+    }
+
+    .class-summary-table .status-pending{
+        font-weight:700;
+    }
+
+    .class-summary-footer{
+        display:flex;
+        justify-content:space-between;
+        gap:10px;
+        margin-top:14px;
+        font-size:16px;
+    }
+
+    .class-summary-sign{
+        display:flex;
+        justify-content:space-between;
+        margin-top:32px;
+        font-size:17px;
+    }
+
+    .class-summary-sign div{
+        width:160px;
+        text-align:center;
+        border-top:1px solid #111;
+        padding-top:5px;
+    }
 
     .print-table .left{
         text-align:left;
     }
 
     .print-total{
-        margin-top:8px;
+        margin-top:10px;
         display:flex;
         justify-content:flex-end;
-        gap:20px;
-        font-size:14px;
+        gap:22px;
+        font-size:18px;
         font-weight:bold;
     }
 
     .signature-area{
-        margin-top:30px;
-        display:flex;
-        justify-content:space-between;
-        font-size:14px;
+        margin-top:34px;
+        font-size:17px;
     }
-
-    .signature{
-        width:180px;
-        text-align:center;
-        border-top:1px solid #222;
-        padding-top:4px;
-    }
-
-    .draft-watermark{
-        color:#b00020;
-        font-weight:900;
-        border:2px solid #b00020;
-        padding:3px 10px;
-        display:inline-block;
-    }
-}
-</style>
+}</style>
 </head>
 
 <body>
@@ -5562,7 +5666,7 @@ async function printClassSummaryPDF(){
         </div>`;
 
         $("printArea").innerHTML = html;
-        setTimeout(() => window.print(),300);
+        setTimeout(async () => { try { await document.fonts.load('17px "Bornomala"'); await document.fonts.ready; } catch(e) {} window.print(); },500);
 
     }catch(error){
         console.error(error);
@@ -5673,7 +5777,7 @@ async function printAllResults(){
 
         $("printArea").innerHTML = html;
 
-        setTimeout(() => window.print(),300);
+        setTimeout(async () => { try { await document.fonts.load('17px "Bornomala"'); await document.fonts.ready; } catch(e) {} window.print(); },500);
 
     }catch(error){
 
@@ -5766,7 +5870,7 @@ async function printIndividualResult(studentId){
         $("printArea").innerHTML =
             buildIndividualPrintHTML(result,session,examKey,true);
 
-        setTimeout(() => window.print(),300);
+        setTimeout(async () => { try { await document.fonts.load('17px "Bornomala"'); await document.fonts.ready; } catch(e) {} window.print(); },500);
 
     }catch(error){
 
@@ -5968,7 +6072,7 @@ function printBlankMarksheet(){
 
     $("printArea").innerHTML = html;
 
-    setTimeout(() => window.print(),300);
+    setTimeout(async () => { try { await document.fonts.load('17px "Bornomala"'); await document.fonts.ready; } catch(e) {} window.print(); },500);
 
 }
 
