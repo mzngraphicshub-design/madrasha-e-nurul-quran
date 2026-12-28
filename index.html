@@ -1616,14 +1616,14 @@ STUDENT LOGIN PORTAL
 </small>  <h2>  
 👨‍🎓 Student Login  
 </h2>  <p>  
-Student ID এবং নিবন্ধিত Mobile Number দিয়ে লগইন করুন।  
+Roll Number এবং Student ID দিয়ে লগইন করুন।  
 লগইন করার পর আপনার ফলাফল, ফি ও বকেয়া তথ্য দেখা যাবে।  
 </p>  <br>  <span>  
 🔒 নিরাপদ শিক্ষার্থী পোর্টাল  
 </span>  </div>  <div class="student-login-card">  <input
 id="studentLoginRoll"
 type="text"
-placeholder="Student ID"
+placeholder="রোল নম্বর"
 autocomplete="username"
 
 > 
@@ -1631,8 +1631,8 @@ autocomplete="username"
 <input
 id="studentLoginId"
 type="text"
-placeholder="মোবাইল নম্বর"
-autocomplete="tel"
+placeholder="Student ID"
+autocomplete="current-password"
 
 > 
 
@@ -2352,81 +2352,143 @@ loadNotices();
   
 async function checkResult(){
 
-const roll = document.getElementById("roll").value.trim();
-const studentId = document.getElementById("studentId").value.trim();
-const msg = document.getElementById("resultMessage");
+    const rollInput = document.getElementById("roll").value.trim();
+    const studentIdInput = document.getElementById("studentId").value.trim();
+    const msg = document.getElementById("resultMessage");
 
-if(!roll || !studentId){
-    msg.innerHTML = "<p style='color:#ffd447;margin-top:10px'>রোল নম্বর ও শিক্ষার্থী আইডি লিখুন।</p>";
-    return;
-}
+    const normalize = value => String(value ?? "")
+        .trim()
+        .replace(/[০-৯]/g, d => "০১২৩৪৫৬৭৮৯".indexOf(d))
+        .replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d));
 
-msg.innerHTML = "<p style='color:#fff;margin-top:10px'>ফলাফল অনুসন্ধান করা হচ্ছে...</p>";
+    const roll = normalize(rollInput);
+    const studentId = normalize(studentIdInput);
 
-try{
-    // Roll ও Student ID students টেবিল থেকে যাচাই হবে;
-    // results টেবিলে roll কলাম নেই।
-    let student = null;
-    let lookupError = null;
+    if(!rollInput || !studentIdInput){
+        msg.innerHTML = "<p style='color:#ffd447;margin-top:10px'>রোল নম্বর ও শিক্ষার্থী আইডি লিখুন।</p>";
+        return;
+    }
 
-    // বিভিন্ন পুরোনো/নতুন student table-এ Roll column-এর নাম আলাদা হতে পারে।
-    for(const rollColumn of ["roll_number","roll_no","roll"]){
-        const attempt = await supabaseClient
-            .from("students")
-            .select("*")
-            .eq(rollColumn, roll)
-            .eq("student_id", studentId)
-            .maybeSingle();
+    msg.innerHTML = "<p style='color:#fff;margin-top:10px'>ফলাফল অনুসন্ধান করা হচ্ছে...</p>";
 
-        if(!attempt.error && attempt.data){
-            student = attempt.data;
-            break;
+    try{
+        let student = null;
+        let lookupError = null;
+
+        /*
+          প্রথমে Student ID দিয়ে শিক্ষার্থী খোঁজা হয়।
+          অনেক পুরোনো/নতুন শিক্ষার্থীর roll_number ফাঁকা থাকতে পারে;
+          তাই Roll column ফাঁকা থাকলে শুধু তার কারণে শিক্ষার্থীকে বাদ দেওয়া হবে না।
+        */
+        try{
+            const byStudentId = await supabaseClient
+                .from("students")
+                .select("*")
+                .eq("student_id", studentIdInput)
+                .maybeSingle();
+
+            if(byStudentId.error) lookupError = byStudentId.error;
+            else student = byStudentId.data;
+        }catch(e){
+            lookupError = e;
         }
-        if(attempt.error) lookupError = attempt.error;
+
+        /*
+          Student ID lookup না মিললে বিভিন্ন প্রচলিত Roll column দিয়ে চেষ্টা।
+        */
+        if(!student){
+            const rollColumns = ["roll_number","roll_no","roll"];
+            for(const rollColumn of rollColumns){
+                try{
+                    const response = await supabaseClient
+                        .from("students")
+                        .select("*")
+                        .eq(rollColumn, rollInput)
+                        .eq("student_id", studentIdInput)
+                        .maybeSingle();
+
+                    if(!response.error && response.data){
+                        student = response.data;
+                        break;
+                    }
+                    if(response.error) lookupError = response.error;
+                }catch(e){
+                    lookupError = e;
+                }
+            }
+        }
+
+        if(!student){
+            console.warn("Student lookup failed:", lookupError);
+            msg.innerHTML = "<p style='color:#ffd447;margin-top:10px'>এই Student ID পাওয়া যায়নি। Student ID ঠিক আছে কি না পরীক্ষা করুন।</p>";
+            return;
+        }
+
+        const storedRollValue =
+            student.roll_number ??
+            student.roll_no ??
+            student.roll ??
+            student.previous_roll ??
+            "";
+
+        /*
+          Database-এ Roll Number থাকলে মিলিয়ে দেখা হবে।
+          কিন্তু Roll Number ফাঁকা থাকলে Student ID দিয়ে অনুসন্ধান চালু থাকবে।
+        */
+        if(String(storedRollValue).trim() !== "" && normalize(storedRollValue) !== roll){
+            msg.innerHTML = "<p style='color:#ffd447;margin-top:10px'>Roll Number মিলছে না। শিক্ষার্থীর সঠিক Roll Number দিন।</p>";
+            return;
+        }
+
+        const studentKeys = [...new Set([
+            student.student_id,
+            student.id
+        ].filter(v => v !== null && v !== undefined && String(v).trim() !== "")
+         .map(v => String(v).trim()))];
+
+        if(!studentKeys.length){
+            msg.innerHTML = "<p style='color:#ffd447;margin-top:10px'>শিক্ষার্থীর রেকর্ডে Student ID পাওয়া যায়নি।</p>";
+            return;
+        }
+
+        const resultResponse = await supabaseClient
+            .from("results")
+            .select("*")
+            .in("student_id", studentKeys);
+
+        if(resultResponse.error) throw resultResponse.error;
+
+        const now = Date.now();
+        const data = (resultResponse.data || [])
+            .filter(r => {
+                const published = r.published === true ||
+                    r.published === "true" ||
+                    r.published === 1 ||
+                    r.published === "1";
+                const publishTime = r.published_at
+                    ? new Date(r.published_at).getTime()
+                    : 0;
+                return published &&
+                    (!publishTime || (Number.isFinite(publishTime) && publishTime <= now));
+            })
+            .sort((a,b) => {
+                const aa = new Date(a.created_at || a.updated_at || 0).getTime();
+                const bb = new Date(b.created_at || b.updated_at || 0).getTime();
+                return bb - aa;
+            });
+
+        if(!data.length){
+            msg.innerHTML = "<p style='color:#ffd447;margin-top:10px'>শিক্ষার্থী পাওয়া গেছে, কিন্তু তার কোনো প্রকাশিত ফলাফল পাওয়া যায়নি। Result Management থেকে ফলাফলটি Publish করা হয়েছে কি না পরীক্ষা করুন।</p>";
+            return;
+        }
+
+        showResult(data);
+
+    }catch(error){
+        console.error("Result Search Error:", error);
+        msg.innerHTML = "<p style='color:#ffd447;margin-top:10px'>ফলাফল খুঁজতে সমস্যা হয়েছে: " +
+            escapeHTML(error.message || "আবার চেষ্টা করুন") + "</p>";
     }
-
-    if(!student && lookupError) throw lookupError;
-    if(!student){
-        msg.innerHTML = "<p style='color:#ffd447;margin-top:10px'>এই রোল নম্বর ও আইডির শিক্ষার্থী পাওয়া যায়নি।</p>";
-        return;
-    }
-
-    const studentKeys = [...new Set([student.id, student.student_id]
-        .filter(v => v !== null && v !== undefined && String(v).trim() !== "")
-        .map(v => String(v).trim()))];
-
-    if(!studentKeys.length){
-        msg.innerHTML = "<p style='color:#ffd447;margin-top:10px'>শিক্ষার্থীর রেকর্ডে ID পাওয়া যায়নি।</p>";
-        return;
-    }
-
-    const resultResponse = await supabaseClient
-        .from("results")
-        .select("*")
-        .in("student_id", studentKeys)
-        .order("id", {ascending:false});
-
-    if(resultResponse.error) throw resultResponse.error;
-
-    const now = Date.now();
-    const data = (resultResponse.data || []).filter(r => {
-        const published = r.published === true || r.published === "true";
-        const publishTime = r.published_at ? new Date(r.published_at).getTime() : 0;
-        return published && (!publishTime || (Number.isFinite(publishTime) && publishTime <= now));
-    });
-
-    if(!data.length){
-        msg.innerHTML = "<p style='color:#ffd447;margin-top:10px'>এই শিক্ষার্থীর কোনো প্রকাশিত ফলাফল পাওয়া যায়নি।</p>";
-        return;
-    }
-
-    showResult(data);
-
-}catch(error){
-    console.error("Result Search Error:", error);
-    msg.innerHTML = "<p style='color:#ffd447;margin-top:10px'>ফলাফল খুঁজতে সমস্যা হয়েছে। পরে আবার চেষ্টা করুন।</p>";
-}
-
 }
 
 function showResult(results){  
@@ -2625,56 +2687,178 @@ closeResult();
 ============================== */  
   async function studentLogin(){
 
-    const studentId = document.getElementById("studentLoginRoll").value.trim();
-    const mobile = document.getElementById("studentLoginId").value.trim();
-    const message = document.getElementById("studentLoginMessage");
+    const roll =
+        document
+        .getElementById(
+            "studentLoginRoll"
+        )
+        .value
+        .trim();
 
-    if(!studentId || !mobile){
-        message.innerHTML = "<p style='color:#ffd447'>Student ID ও নিবন্ধিত Mobile Number দিন।</p>";
+
+    const studentId =
+        document
+        .getElementById(
+            "studentLoginId"
+        )
+        .value
+        .trim();
+
+
+    const message =
+        document
+        .getElementById(
+            "studentLoginMessage"
+        );
+
+
+    if(
+        !roll ||
+        !studentId
+    ){
+
+        message.innerHTML =
+            "<p style='color:#ffd447'>Roll Number ও Student ID দিন।</p>";
+
         return;
+
     }
 
-    message.innerHTML = "<p style='color:#fff'>Student তথ্য যাচাই করা হচ্ছে...</p>";
+
+    message.innerHTML =
+        "<p style='color:#fff'>Student তথ্য যাচাই করা হচ্ছে...</p>";
+
 
     try{
-        const response = await supabaseClient.rpc("verify_student_login", {
-            p_student_id: studentId,
-            p_phone: mobile
-        });
 
-        if(response.error) throw response.error;
+        let student=null;
 
-        const student = Array.isArray(response.data) ? response.data[0] : response.data;
 
-        if(!student){
-            message.innerHTML = "<p style='color:#ffd447'>Student ID অথবা Mobile Number সঠিক নয়।</p>";
-            return;
+        const attempts=[
+
+            ["roll","student_id"],
+
+            ["roll_no","student_id"],
+
+            ["roll_number","student_id"]
+
+        ];
+
+
+        for(
+            const [
+                rollColumn,
+                idColumn
+            ]
+            of attempts
+        ){
+
+            try{
+
+                const response =
+                    await supabaseClient
+                    .from("students")
+                    .select("id,student_id,roll,roll_no,roll_number")
+                    .eq(
+                        rollColumn,
+                        roll
+                    )
+                    .eq(
+                        idColumn,
+                        studentId
+                    )
+                    .maybeSingle();
+
+
+                if(
+                    !response.error &&
+                    response.data
+                ){
+
+                    student =
+                        response.data;
+
+                    break;
+
+                }
+
+            }catch(error){
+
+                console.warn(error);
+
+            }
+
         }
 
-        const verified = {
-            id: student.id || null,
-            student_id: student.student_id || studentId,
-            mobile: student.mobile || student.phone || mobile,
-            phone: student.phone || student.mobile || mobile,
-            name: student.name || "",
-            class_id: student.class_id || null,
-            session: student.session || "",
-            login_time: Date.now()
-        };
 
-        sessionStorage.setItem("madrasa_student_login", JSON.stringify(verified));
-        localStorage.setItem("madrasa_student_login", JSON.stringify(verified));
-        sessionStorage.removeItem("madrasa_login_role");
+        if(!student){
 
-        message.innerHTML = "<p style='color:#b8ffca'>Login সফল হয়েছে। Student Dashboard খোলা হচ্ছে...</p>";
-        setTimeout(() => { window.location.href = "students-login.html"; }, 300);
+            message.innerHTML =
+                "<p style='color:#ffd447'>ভুল Roll Number অথবা Student ID।</p>";
+
+            return;
+
+        }
+
+
+        const studentRoll =
+            student.roll ??
+            student.roll_no ??
+            student.roll_number ??
+            roll;
+
+
+        sessionStorage.setItem(
+            "madrasa_student_login",
+            JSON.stringify({
+
+                id:
+                    student.id,
+
+                student_id:
+                    student.student_id,
+
+                roll_number:
+                    String(
+                        studentRoll
+                    ),
+
+                at:
+                    Date.now()
+
+            })
+        );
+
+
+        message.innerHTML =
+            "<p style='color:#b8ffca'>Login সফল হয়েছে। Student Dashboard খোলা হচ্ছে...</p>";
+
+
+        setTimeout(
+            ()=>{
+                window.location.href =
+                    "students-login.html";
+            },
+            300
+        );
+
 
     }catch(error){
-        console.error("Student Login RPC Error:", error);
-        message.innerHTML = "<p style='color:#ffd447'>Login যাচাই করা যাচ্ছে না। Mobile Number ও ইন্টারনেট সংযোগ পরীক্ষা করুন।</p>";
+
+        console.error(
+            "Student Login:",
+            error
+        );
+
+
+        message.innerHTML =
+            "<p style='color:#ffd447'>Login করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।</p>";
+
     }
+
 }
 
+  
 /* ==============================  
    STUDENT DASHBOARD  
 ============================== */  
