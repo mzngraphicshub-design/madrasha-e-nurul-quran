@@ -1,0 +1,5255 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<script>/* MNQ access guard (inline) */
+/* =========================================================
+   মাদরাসায়ে নূরুল কুরআন — Shared Access Guard
+   সব পেজের <head> এর একদম শুরুতে লোড হয়:
+   (এই কোড প্রতিটি পেজের <head> এ inline বসানো আছে)
+   - Admin   : সব পেজ
+   - Teacher : শুধু dashboard + allowed_pages (hub/settings বন্ধ)
+   - Student : শুধু student-dashboard, payment-receipt, invoice
+   নতুন পেজ বানালে কিছু করতে হবে না; Teacher-কে access দিতে
+   teacher-access পেজ থেকে পেজের নাম (যেমন: students) যোগ করুন।
+   ========================================================= */
+(function () {
+  "use strict";
+  window.MNQ_GUARD_VERSION = "20261116b";
+
+  /* ---------------------------------------------------------
+     Teacher session shim
+     Teacher login RPC দিয়ে হয়, Supabase Auth session তৈরি হয় না।
+     কিন্তু বেশিরভাগ পেজ getSession() খালি দেখলে login এ ফেরত পাঠায়।
+     তাই শুধু Teacher হলে getSession()/getUser() এ "teacher session"
+     দেখানো হয়। (Admin/Student এ কিছুই বদলায় না।)
+     supabase-js CDN <script> এর ঠিক পরে mnqPatchSupabase() চালাতে হয়।
+     --------------------------------------------------------- */
+  window.mnqPatchSupabase = function () {
+    try {
+      if ((sessionStorage.getItem("madrasa_login_role") || "").toLowerCase() !== "teacher") return;
+      var sb = window.supabase;
+      if (!sb || typeof sb.createClient !== "function" || sb.__mnqPatched) return;
+      var t = {};
+      try { t = JSON.parse(sessionStorage.getItem("madrasa_teacher_login") || "{}") || {}; } catch (e) {}
+      var user = {
+        id: String(t.id || t.teacher_id || t.phone || "teacher"),
+        email: t.email || "",
+        role: "authenticated",
+        aud: "authenticated",
+        app_metadata: { role: "teacher" },
+        user_metadata: { role: "teacher", name: t.name || "" }
+      };
+      var fake = {
+        access_token: "teacher-session", refresh_token: "", token_type: "bearer",
+        expires_in: 86400, expires_at: Math.floor(Date.now() / 1000) + 86400, user: user
+      };
+      var orig = sb.createClient;
+      var wrapped = function () {
+        var c = orig.apply(this, arguments);
+        try {
+          var a = c.auth, rs = a.getSession.bind(a), ru = a.getUser.bind(a), ro = a.onAuthStateChange.bind(a);
+          a.getSession = async function () {
+            var r = await rs();
+            return (r && r.data && r.data.session) ? r : { data: { session: fake }, error: null };
+          };
+          a.getUser = async function () {
+            var r = await ru();
+            return (r && r.data && r.data.user) ? r : { data: { user: user }, error: null };
+          };
+          a.onAuthStateChange = function (cb) {
+            return ro(function (ev, s) { return cb(ev, s || fake); });
+          };
+        } catch (e) { console.warn("teacher shim:", e); }
+        return c;
+      };
+      var copy = {};
+      Object.keys(sb).forEach(function (k) { copy[k] = sb[k]; });
+      copy.createClient = wrapped;
+      copy.__mnqPatched = true;
+      window.supabase = copy;
+    } catch (e) { console.warn("mnqPatchSupabase:", e); }
+  };
+
+  var PUBLIC = ["", "index", "login", "login-teacher", "students-login", "online-admission-public"];
+  var TEACHER_BLOCKED = ["donations-hub", "accounts-hub", "settings-hub", "settings", "teacher-access", "admin"];
+  var STUDENT_ALLOWED = ["student-dashboard", "payment-receipt", "invoice", "students-login"];
+
+  function keyFor(url) {
+    return String(url || "").split(/[?#]/)[0].split("/").pop().toLowerCase().replace(/\.html$/, "");
+  }
+  function read(k) { try { return JSON.parse(sessionStorage.getItem(k) || "null"); } catch (e) { return null; } }
+
+  var current = keyFor(location.pathname) || "index";
+  if (PUBLIC.indexOf(current) > -1) return;
+
+  var role = (sessionStorage.getItem("madrasa_login_role") || "").toLowerCase();
+  var isStudent = !!sessionStorage.getItem("madrasa_student_login") && role !== "admin" && role !== "teacher";
+
+  if (role === "admin") return;                       // Admin = সব
+
+  if (!role && !isStudent) {                          // লগইন নেই
+    location.replace("login.html");
+    return;
+  }
+
+  var allowed = {};
+  if (role === "teacher") {
+    var t = read("madrasa_teacher_login") || {};
+    (Array.isArray(t.allowed_pages) ? t.allowed_pages : []).forEach(function (p) {
+      p = keyFor(p); if (p) allowed[p] = 1;
+    });
+  }
+
+  function can(url) {
+    var k = keyFor(url);
+    if (!k) return true;
+    if (isStudent) return STUDENT_ALLOWED.indexOf(k) > -1;
+    if (TEACHER_BLOCKED.indexOf(k) > -1) return false;
+    if (k === "teacher-dashboard") return true;      /* শিক্ষকের নিজস্ব ড্যাশবোর্ড */
+    if (k === "dashboard" || k === "student-dashboard") return false;  /* admin dashboard শিক্ষকের জন্য নয় */
+    return !!allowed[k] || !!allowed["*"];
+  }
+
+  var home = isStudent ? "student-dashboard.html" : "teacher-dashboard.html";
+
+  /* সরাসরি URL দিয়ে ঢোকা আটকানো */
+  if (!can(current)) {
+    document.documentElement.style.visibility = "hidden";
+    location.replace(home);
+    return;
+  }
+
+  /* লুকানোর CSS (পেজ আঁকার আগেই) */
+  var st = document.createElement("style");
+  st.textContent = 'html body [data-denied="1"],html body a[data-denied="1"]{display:none!important;visibility:hidden!important;pointer-events:none!important}';
+  document.documentElement.appendChild(st);
+
+  var SD_MAP = { sms: "sms", stu: "students", inv: "invoice", pay: "payment-receipt" };
+
+  function deny(el) {
+    el.setAttribute("data-denied", "1");
+    el.setAttribute("aria-hidden", "true");
+    el.setAttribute("tabindex", "-1");
+    /* inline !important — পেজের নিজের CSS যেন ওভাররাইড করতে না পারে */
+    el.style.setProperty("display", "none", "important");
+  }
+
+  function sweep() {
+    document.querySelectorAll("a[href]").forEach(function (a) {
+      var h = a.getAttribute("href") || "";
+      if (!/\.html(?:[?#]|$)/i.test(h)) return;
+      if (!isStudent && keyFor(h) === "dashboard") { a.setAttribute("href", "teacher-dashboard.html"); return; }
+      if (!can(h)) deny(a);
+    });
+    /* onclick="location.href='x.html'" ধরনের বাটন/কার্ড */
+    document.querySelectorAll("[onclick*='.html']").forEach(function (el) {
+      var m = /([A-Za-z0-9_\-]+\.html)/.exec(el.getAttribute("onclick") || "");
+      if (m && !can(m[1])) deny(el);
+    });
+    document.querySelectorAll("[data-href],[data-url]").forEach(function (el) {
+      var u = el.getAttribute("data-href") || el.getAttribute("data-url") || "";
+      if (/\.html/i.test(u) && !can(u)) deny(el);
+    });
+    document.querySelectorAll(".sd .opt").forEach(function (b) {
+      var k = SD_MAP[b.dataset.a];
+      if (k && !can(k)) deny(b);
+    });
+    /* খালি গ্রুপ লুকানো */
+    document.querySelectorAll(".nav-group, .bottom-nav-group").forEach(function (g) {
+      var l = g.querySelectorAll("a[href]");
+      if (l.length && Array.prototype.every.call(l, function (a) { return a.getAttribute("data-denied") === "1"; }))
+        g.style.setProperty("display", "none", "important");
+    });
+  }
+
+
+  /* ডিবাগ: যেকোনো পেজের URL এর শেষে ?guarddebug দিলে নিচে একটা বার্তা আসবে */
+  if (/[?&]guarddebug/.test(location.search)) {
+    document.addEventListener("DOMContentLoaded", function () {
+      var d = document.createElement("div");
+      d.style.cssText = "position:fixed;left:6px;right:6px;top:6px;z-index:2147483647;background:#111;color:#0f0;font:12px monospace;padding:8px;border-radius:8px;white-space:pre-wrap";
+      d.textContent = "guard v" + window.MNQ_GUARD_VERSION + " | page=" + current + " | role=" + (role || (isStudent ? "student" : "none")) +
+        " | allowed=" + Object.keys(allowed).join(",") +
+        " | hidden=" + document.querySelectorAll('[data-denied="1"]').length;
+      document.body.appendChild(d);
+    });
+  }
+
+  document.addEventListener("click", function (e) {
+    var a = e.target.closest && e.target.closest("[data-denied=\"1\"]");
+    if (a) { e.preventDefault(); e.stopPropagation(); }
+  }, true);
+
+  document.addEventListener("DOMContentLoaded", function () {
+    sweep();
+    var pending = false;
+    new MutationObserver(function () {
+      if (pending) return; pending = true;
+      setTimeout(function () { pending = false; sweep(); }, 50);
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+})();
+
+</script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<title>Student Dashboard | মাদরাসায়ে নূরুল কুরআন</title>
+
+<link rel="stylesheet"
+href="https://banglawebfonts.pages.dev/css/bornomala.css">
+
+<link rel="stylesheet"
+href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>window.mnqPatchSupabase&&window.mnqPatchSupabase()</script>
+
+<style>
+
+/* =====================================================
+   RESET
+===================================================== */
+
+*{
+    box-sizing:border-box;
+    margin:0;
+    padding:0;
+}
+
+:root{
+    --blue:#0756b8;
+    --blue2:#1677d8;
+    --blue3:#0b3d82;
+    --dark:#08264d;
+
+    --light-blue:#eef6ff;
+    --soft-blue:#f5f9ff;
+
+    --white:#ffffff;
+
+    --text:#16233a;
+    --muted:#718096;
+
+    --border:#e2eaf3;
+
+    --success:#16803c;
+    --warning:#d97706;
+    --danger:#dc2626;
+
+    --shadow:0 10px 35px rgba(7,86,184,.08);
+    --shadow2:0 15px 45px rgba(7,86,184,.15);
+}
+
+html{
+    scroll-behavior:smooth;
+}
+
+body{
+    font-family:"Bornomala","Noto Sans Bengali",sans-serif;
+
+    background:
+        radial-gradient(
+            circle at top left,
+            #dcebff 0,
+            transparent 28%
+        ),
+        radial-gradient(
+            circle at bottom right,
+            #dcecff 0,
+            transparent 25%
+        ),
+        #f4f8fd;
+
+    color:var(--text);
+    min-height:100vh;
+}
+
+button,
+input,
+select,
+textarea{
+    font-family:inherit;
+}
+
+button{
+    cursor:pointer;
+}
+
+a{
+    text-decoration:none;
+    color:inherit;
+}
+
+
+/* =====================================================
+   SIDEBAR
+===================================================== */
+
+.sidebar{
+    position:fixed;
+    left:0;
+    top:0;
+    width:265px;
+    height:100vh;
+
+    background:
+        linear-gradient(
+            180deg,
+            #064b9f 0%,
+            #075bb9 48%,
+            #062b59 100%
+        );
+
+    color:#fff;
+    z-index:1000;
+    overflow-y:auto;
+
+    box-shadow:
+        8px 0 30px rgba(0,50,110,.12);
+
+    transition:.3s;
+}
+
+.logo{
+    padding:22px 20px;
+
+    border-bottom:
+        1px solid
+        rgba(255,255,255,.14);
+}
+
+.logo-top{
+    display:flex;
+    align-items:center;
+    gap:11px;
+}
+
+.logo-icon{
+    width:42px;
+    height:42px;
+    border-radius:12px;
+
+    background:
+        rgba(255,255,255,.16);
+
+    display:flex;
+    align-items:center;
+    justify-content:center;
+
+    font-size:19px;
+
+    box-shadow:
+        inset 0 0 0 1px
+        rgba(255,255,255,.15);
+}
+
+.logo h2{
+    font-size:17px;
+    font-weight:700;
+    line-height:1.3;
+}
+
+.logo p{
+    font-family:Arial,sans-serif;
+    font-size:9px;
+    letter-spacing:1.5px;
+    opacity:.7;
+    margin-top:3px;
+    margin-left:53px;
+}
+
+
+/* =====================================================
+   MINI PROFILE
+===================================================== */
+
+.profile-mini{
+    margin:16px;
+    padding:14px;
+    border-radius:15px;
+
+    background:
+        rgba(255,255,255,.10);
+
+    border:
+        1px solid
+        rgba(255,255,255,.12);
+
+    display:flex;
+    align-items:center;
+    gap:11px;
+}
+
+.avatar{
+    width:45px;
+    height:45px;
+    flex:none;
+
+    border-radius:50%;
+    background:#fff;
+    color:var(--blue);
+
+    display:flex;
+    align-items:center;
+    justify-content:center;
+
+    font-size:18px;
+
+    box-shadow:
+        0 5px 15px
+        rgba(0,0,0,.12);
+
+    overflow:hidden;
+}
+
+.avatar img{
+    width:100%;
+    height:100%;
+    object-fit:cover;
+}
+
+.profile-mini strong{
+    display:block;
+    font-size:13px;
+    font-weight:700;
+
+    white-space:nowrap;
+    overflow:hidden;
+    text-overflow:ellipsis;
+
+    max-width:145px;
+}
+
+.profile-mini span{
+    display:block;
+    font-family:Arial,sans-serif;
+    font-size:9px;
+    opacity:.65;
+    margin-top:3px;
+}
+
+
+/* =====================================================
+   MENU
+===================================================== */
+
+.menu{
+    padding:5px 12px 25px;
+}
+
+.menu-title{
+    padding:14px 10px 7px;
+
+    font-family:Arial,sans-serif;
+    font-size:9px;
+
+    text-transform:uppercase;
+    letter-spacing:1.5px;
+
+    opacity:.5;
+}
+
+.nav-item{
+    display:flex;
+    align-items:center;
+    gap:11px;
+
+    padding:10px 13px;
+    margin:3px 0;
+
+    border-radius:10px;
+
+    color:rgba(255,255,255,.82);
+
+    font-size:12px;
+
+    transition:.2s;
+    user-select:none;
+}
+
+.nav-item i{
+    width:20px;
+    text-align:center;
+    font-size:13px;
+}
+
+.nav-item:hover{
+    background:rgba(255,255,255,.12);
+    color:#fff;
+    transform:translateX(2px);
+}
+
+.nav-item.active{
+    background:#fff;
+    color:var(--blue);
+
+    box-shadow:
+        0 6px 18px
+        rgba(0,0,0,.12);
+
+    font-weight:700;
+}
+
+.nav-item.logout{
+    color:#ffd1d1;
+    margin-top:12px;
+}
+
+.nav-item.logout:hover{
+    background:rgba(255,70,70,.15);
+    color:#fff;
+}
+
+
+/* =====================================================
+   MAIN
+===================================================== */
+
+.main{
+    margin-left:265px;
+    min-height:100vh;
+}
+
+
+/* =====================================================
+   TOPBAR
+===================================================== */
+
+.topbar{
+    height:72px;
+
+    background:
+        rgba(255,255,255,.94);
+
+    backdrop-filter:blur(12px);
+
+    border-bottom:
+        1px solid
+        var(--border);
+
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+
+    padding:0 28px;
+
+    position:sticky;
+    top:0;
+    z-index:500;
+}
+
+.topbar-left{
+    display:flex;
+    align-items:center;
+    gap:12px;
+}
+
+.topbar h1{
+    font-size:19px;
+    font-weight:700;
+    color:var(--dark);
+}
+
+.topbar p{
+    font-size:10px;
+    color:var(--muted);
+    margin-top:1px;
+}
+
+.top-actions{
+    display:flex;
+    align-items:center;
+    gap:7px;
+}
+
+.top-btn{
+    width:39px;
+    height:39px;
+
+    border:1px solid var(--border);
+    background:#fff;
+
+    border-radius:10px;
+
+    color:#49627f;
+
+    display:flex;
+    align-items:center;
+    justify-content:center;
+
+    transition:.2s;
+}
+
+.top-btn:hover{
+    color:var(--blue);
+    border-color:#bcd5f3;
+    background:#f4f9ff;
+}
+
+.menu-btn{
+    display:none;
+}
+
+
+/* =====================================================
+   CONTENT
+===================================================== */
+
+.content{
+    padding:28px;
+    max-width:1500px;
+    margin:auto;
+}
+
+
+/* =====================================================
+   WELCOME
+===================================================== */
+
+.welcome{
+    position:relative;
+    overflow:hidden;
+
+    background:
+        linear-gradient(
+            135deg,
+            #063d82,
+            #0765c9 58%,
+            #1683e5
+        );
+
+    color:#fff;
+
+    padding:28px;
+    border-radius:20px;
+
+    box-shadow:var(--shadow2);
+
+    margin-bottom:20px;
+}
+
+.welcome::before{
+    content:"";
+
+    position:absolute;
+
+    width:210px;
+    height:210px;
+
+    border-radius:50%;
+
+    right:-70px;
+    top:-90px;
+
+    background:
+        rgba(255,255,255,.08);
+}
+
+.welcome::after{
+    content:"";
+
+    position:absolute;
+
+    width:120px;
+    height:120px;
+
+    border-radius:50%;
+
+    right:130px;
+    bottom:-85px;
+
+    background:
+        rgba(255,255,255,.05);
+}
+
+.welcome-content{
+    position:relative;
+    z-index:2;
+}
+
+.welcome-label{
+    font-family:Arial,sans-serif;
+
+    font-size:9px;
+    letter-spacing:1.5px;
+
+    opacity:.65;
+
+    margin-bottom:7px;
+}
+
+.welcome h2{
+    font-size:23px;
+    font-weight:700;
+    margin-bottom:5px;
+}
+
+.welcome p{
+    font-size:12px;
+    opacity:.82;
+    line-height:1.8;
+    max-width:700px;
+}
+
+
+/* =====================================================
+   SUMMARY
+===================================================== */
+
+.summary{
+    display:grid;
+    grid-template-columns:repeat(4,1fr);
+
+    gap:14px;
+
+    margin-bottom:20px;
+}
+
+.card{
+    background:#fff;
+
+    border:
+        1px solid
+        var(--border);
+
+    border-radius:15px;
+
+    box-shadow:var(--shadow);
+}
+
+.summary-card{
+    padding:17px;
+
+    display:flex;
+    align-items:center;
+    gap:13px;
+
+    transition:.2s;
+}
+
+.summary-card:hover{
+    transform:translateY(-2px);
+
+    box-shadow:
+        0 14px 35px
+        rgba(7,86,184,.11);
+}
+
+.summary-icon{
+    width:46px;
+    height:46px;
+    flex:none;
+
+    border-radius:12px;
+
+    background:#edf5ff;
+    color:var(--blue);
+
+    display:flex;
+    align-items:center;
+    justify-content:center;
+
+    font-size:17px;
+}
+
+.summary-label{
+    color:var(--muted);
+    font-size:10px;
+}
+
+.summary-value{
+    color:var(--dark);
+
+    font-family:Arial,sans-serif;
+
+    font-size:18px;
+    font-weight:700;
+
+    margin-top:3px;
+}
+
+
+/* =====================================================
+   PROFILE
+===================================================== */
+
+.profile-card{
+    display:grid;
+
+    grid-template-columns:110px 1fr;
+
+    gap:23px;
+
+    padding:22px;
+
+    margin-bottom:20px;
+}
+
+.profile-photo{
+    width:105px;
+    height:125px;
+
+    border-radius:13px;
+
+    background:#edf4fc;
+
+    border:
+        1px solid
+        #dce8f5;
+
+    display:flex;
+    align-items:center;
+    justify-content:center;
+
+    overflow:hidden;
+
+    color:#9bb1c9;
+
+    font-size:32px;
+}
+
+.profile-photo img{
+    width:100%;
+    height:100%;
+    object-fit:cover;
+}
+
+.profile-info h2{
+    font-size:20px;
+    margin-bottom:12px;
+    color:var(--dark);
+}
+
+.info-grid{
+    display:grid;
+
+    grid-template-columns:
+        repeat(4,1fr);
+
+    gap:9px;
+}
+
+.info-item{
+    background:#f8fbff;
+
+    border:
+        1px solid
+        var(--border);
+
+    border-radius:9px;
+
+    padding:9px 10px;
+}
+
+.info-item small{
+    display:block;
+
+    color:var(--muted);
+
+    font-family:Arial,sans-serif;
+
+    font-size:9px;
+}
+
+.info-item strong{
+    display:block;
+
+    margin-top:3px;
+
+    font-size:12px;
+
+    color:#25364d;
+
+    word-break:break-word;
+}
+
+
+/* =====================================================
+   SECTION
+===================================================== */
+
+.section{
+    background:#fff;
+
+    border:
+        1px solid
+        var(--border);
+
+    border-radius:16px;
+
+    padding:20px;
+
+    margin-bottom:20px;
+
+    box-shadow:var(--shadow);
+
+    scroll-margin-top:90px;
+}
+
+.section-title{
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+
+    margin-bottom:16px;
+}
+
+.section-title-left{
+    display:flex;
+    align-items:center;
+    gap:9px;
+}
+
+.section-title-left i{
+    width:32px;
+    height:32px;
+
+    border-radius:9px;
+
+    background:#edf5ff;
+    color:var(--blue);
+
+    display:flex;
+    align-items:center;
+    justify-content:center;
+
+    font-size:13px;
+}
+
+.section-title h2{
+    font-size:15px;
+    font-weight:700;
+    color:var(--dark);
+}
+
+.refresh-btn{
+    border:0;
+
+    background:#edf5ff;
+    color:var(--blue);
+
+    width:34px;
+    height:34px;
+
+    border-radius:8px;
+
+    transition:.2s;
+}
+
+.refresh-btn:hover{
+    background:#dcecff;
+    transform:rotate(30deg);
+}
+
+
+/* =====================================================
+   TABLE
+===================================================== */
+
+.table-wrap{
+    width:100%;
+    overflow-x:auto;
+
+    border:
+        1px solid
+        var(--border);
+
+    border-radius:10px;
+}
+
+.student-data-table{
+    width:100%;
+
+    border-collapse:collapse;
+
+    min-width:650px;
+}
+
+.student-data-table th{
+    background:#f3f7fc;
+
+    color:#3b506a;
+
+    font-size:10px;
+
+    font-weight:700;
+
+    padding:11px;
+
+    text-align:left;
+
+    border-bottom:
+        1px solid
+        var(--border);
+
+    white-space:nowrap;
+}
+
+.student-data-table td{
+    padding:11px;
+
+    font-size:11px;
+
+    border-bottom:
+        1px solid #edf2f7;
+
+    vertical-align:top;
+}
+
+.student-data-table tbody tr:last-child td{
+    border-bottom:0;
+}
+
+.student-data-table tbody tr:hover{
+    background:#f9fcff;
+}
+
+
+/* =====================================================
+   SUBJECT CARD
+===================================================== */
+
+.subject-grid{
+    display:grid;
+
+    grid-template-columns:
+        repeat(3,1fr);
+
+    gap:12px;
+}
+
+.subject-card{
+    background:
+        linear-gradient(
+            135deg,
+            #f8fbff,
+            #eef6ff
+        );
+
+    border:
+        1px solid
+        var(--border);
+
+    border-radius:13px;
+
+    padding:16px;
+
+    transition:.2s;
+}
+
+.subject-card:hover{
+    transform:translateY(-2px);
+
+    box-shadow:
+        0 10px 25px
+        rgba(7,86,184,.08);
+}
+
+.subject-number{
+    width:32px;
+    height:32px;
+
+    border-radius:9px;
+
+    background:#0756b8;
+
+    color:#fff;
+
+    display:flex;
+    align-items:center;
+    justify-content:center;
+
+    font-family:Arial,sans-serif;
+
+    font-size:11px;
+
+    margin-bottom:9px;
+}
+
+.subject-card h3{
+    font-size:14px;
+    color:var(--dark);
+
+    margin-bottom:7px;
+}
+
+.subject-meta{
+    display:flex;
+    flex-wrap:wrap;
+
+    gap:6px;
+}
+
+.subject-meta span{
+    background:#fff;
+
+    border:
+        1px solid
+        #dfe9f4;
+
+    border-radius:7px;
+
+    padding:5px 7px;
+
+    font-size:9px;
+
+    color:#60748b;
+}
+
+.class-badge{
+    display:inline-flex;
+    align-items:center;
+    gap:5px;
+
+    background:#e9f3ff;
+    color:#0756b8;
+
+    border-radius:8px;
+
+    padding:5px 9px;
+
+    font-size:10px;
+
+    margin-bottom:13px;
+}
+
+
+/* =====================================================
+   EMPTY
+===================================================== */
+
+.student-empty{
+    text-align:center;
+
+    padding:30px 15px;
+
+    color:var(--muted);
+
+    font-size:11px;
+}
+
+.student-empty i{
+    display:block;
+
+    font-size:25px;
+
+    margin-bottom:8px;
+
+    color:#a5b8cc;
+}
+
+.loading{
+    text-align:center;
+
+    padding:28px;
+
+    color:var(--muted);
+
+    font-size:11px;
+}
+
+
+/* =====================================================
+   ACADEMIC
+===================================================== */
+
+.academic-grid{
+    display:grid;
+
+    grid-template-columns:
+        repeat(3,1fr);
+
+    gap:12px;
+}
+
+.academic-box{
+    background:#f8fbff;
+
+    border:
+        1px solid
+        var(--border);
+
+    border-radius:12px;
+
+    padding:16px;
+}
+
+.academic-box i{
+    display:block;
+
+    color:var(--blue);
+
+    font-size:18px;
+
+    margin-bottom:8px;
+}
+
+.academic-box small{
+    display:block;
+
+    color:var(--muted);
+
+    font-size:10px;
+}
+
+.academic-box strong{
+    display:block;
+
+    margin-top:4px;
+
+    font-size:14px;
+
+    color:var(--dark);
+}
+
+
+/* =====================================================
+   ERROR
+===================================================== */
+
+.error-box{
+    background:#fff1f2;
+
+    border:
+        1px solid
+        #fecdd3;
+
+    color:#9f1239;
+
+    border-radius:11px;
+
+    padding:13px;
+
+    margin-bottom:18px;
+
+    display:none;
+
+    font-size:11px;
+
+    line-height:1.7;
+}
+
+
+/* =====================================================
+   FOOTER
+===================================================== */
+
+.footer{
+    text-align:center;
+
+    padding:25px 10px 30px;
+
+    color:#8796a8;
+
+    font-size:10px;
+
+    line-height:1.8;
+}
+
+
+/* =====================================================
+   OVERLAY
+===================================================== */
+
+.overlay{
+    display:none;
+}
+
+
+/* =====================================================
+   RESPONSIVE
+===================================================== */
+
+@media(max-width:1100px){
+
+    .summary{
+        grid-template-columns:
+            repeat(2,1fr);
+    }
+
+    .info-grid{
+        grid-template-columns:
+            repeat(2,1fr);
+    }
+
+    .subject-grid{
+        grid-template-columns:
+            repeat(2,1fr);
+    }
+}
+
+
+@media(max-width:800px){
+
+    .sidebar{
+        transform:translateX(-100%);
+    }
+
+    .sidebar.open{
+        transform:translateX(0);
+    }
+
+    .main{
+        margin-left:0;
+    }
+
+    .menu-btn{
+        display:flex;
+    }
+
+    .overlay{
+        position:fixed;
+
+        inset:0;
+
+        background:
+            rgba(0,20,50,.45);
+
+        backdrop-filter:blur(2px);
+
+        z-index:900;
+    }
+
+    .overlay.show{
+        display:block;
+    }
+
+    .topbar{
+        height:64px;
+        padding:0 15px;
+    }
+
+    .topbar h1{
+        font-size:16px;
+    }
+
+    .content{
+        padding:15px;
+    }
+
+    .welcome{
+        padding:22px 19px;
+        border-radius:16px;
+    }
+
+    .welcome h2{
+        font-size:19px;
+    }
+
+    .profile-card{
+        grid-template-columns:1fr;
+
+        text-align:center;
+
+        justify-items:center;
+    }
+
+    .profile-info{
+        width:100%;
+    }
+
+    .profile-info h2{
+        font-size:18px;
+    }
+
+    .section{
+        padding:15px;
+        border-radius:13px;
+    }
+}
+
+
+@media(max-width:550px){
+
+    .summary{
+        grid-template-columns:
+            repeat(2,1fr);
+
+        gap:9px;
+    }
+
+    .summary-card{
+        padding:12px;
+        gap:9px;
+    }
+
+    .summary-icon{
+        width:37px;
+        height:37px;
+        font-size:14px;
+    }
+
+    .summary-label{
+        font-size:9px;
+    }
+
+    .summary-value{
+        font-size:15px;
+    }
+
+    .info-grid{
+        grid-template-columns:
+            repeat(2,1fr);
+    }
+
+    .academic-grid{
+        grid-template-columns:1fr;
+    }
+
+    .subject-grid{
+        grid-template-columns:1fr;
+    }
+
+    .top-actions .top-btn{
+        width:35px;
+        height:35px;
+    }
+
+    .profile-card{
+        padding:17px;
+    }
+}
+
+
+@media(max-width:380px){
+
+    .summary{
+        grid-template-columns:1fr;
+    }
+
+    .info-grid{
+        grid-template-columns:1fr;
+    }
+}
+
+
+/* ===== দৈনিক বাড়ির কাজ ===== */
+.hw-day{margin:14px 0 8px;font-size:13px;color:var(--muted);font-weight:700}
+.hw-card{background:#fff;border:1px solid var(--border);border-left:5px solid var(--blue);border-radius:16px;padding:14px 16px;margin-bottom:10px;box-shadow:var(--shadow);line-height:1.8}
+.hw-card.today{border-left-color:var(--success);background:#f3fbf6}
+.hw-top{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}
+.hw-pill{display:inline-block;padding:2px 11px;border-radius:999px;font-size:11px;background:var(--light-blue);color:var(--blue3)}
+.hw-pill.new{background:var(--success);color:#fff}.hw-pill.due{background:#fff1e6;color:var(--warning)}
+.hw-text{white-space:pre-wrap;font-size:13px;color:var(--text)}
+.hw-by{margin-top:8px;font-size:11px;color:var(--muted)}
+</style>
+</head>
+
+<body>
+
+
+<!-- =====================================================
+     MOBILE OVERLAY
+===================================================== -->
+
+<div class="overlay" id="overlay"></div>
+
+
+<!-- =====================================================
+     SIDEBAR
+===================================================== -->
+
+<aside class="sidebar" id="sidebar">
+
+    <div class="logo">
+
+        <div class="logo-top">
+
+            <div class="logo-icon">
+                <i class="fa-solid fa-mosque"></i>
+            </div>
+
+            <div>
+
+                <h2>
+                    মাদরাসায়ে নূরুল কুরআন
+                </h2>
+
+            </div>
+
+        </div>
+
+        <p>
+            STUDENT PORTAL
+        </p>
+
+    </div>
+
+
+    <!-- MINI PROFILE -->
+
+    <div class="profile-mini">
+
+        <div class="avatar" id="miniAvatar">
+
+            <i class="fa-solid fa-user"></i>
+
+        </div>
+
+        <div>
+
+            <strong id="studentName">
+                শিক্ষার্থী
+            </strong>
+
+            <span id="studentId">
+                Student ID
+            </span>
+
+        </div>
+
+    </div>
+
+
+    <!-- MENU -->
+
+    <div class="menu">
+
+        <div class="menu-title">
+            Dashboard
+        </div>
+
+
+        <div class="nav-item active"
+             data-page="home">
+
+            <i class="fa-solid fa-house"></i>
+
+            <span>
+                ড্যাশবোর্ড
+            </span>
+
+        </div>
+
+
+        <div class="nav-item"
+             data-page="profile">
+
+            <i class="fa-solid fa-user"></i>
+
+            <span>
+                আমার প্রোফাইল
+            </span>
+
+        </div>
+
+
+        <div class="nav-item"
+             data-page="academic">
+
+            <i class="fa-solid fa-graduation-cap"></i>
+
+            <span>
+                একাডেমিক তথ্য
+            </span>
+
+        </div>
+
+
+        <div class="menu-title">
+            Academic
+        </div>
+
+
+        <div class="nav-item"
+             data-page="results">
+
+            <i class="fa-solid fa-square-poll-vertical"></i>
+
+            <span>
+                আমার ফলাফল
+            </span>
+
+        </div>
+
+
+        <div class="nav-item"
+             data-page="subjects">
+
+            <i class="fa-solid fa-book"></i>
+
+            <span>
+                বিষয়সমূহ
+            </span>
+
+        </div>
+
+
+        <div class="nav-item"
+             data-page="exams">
+
+            <i class="fa-solid fa-file-pen"></i>
+
+            <span>
+                পরীক্ষার তথ্য
+            </span>
+
+        </div>
+
+
+        <div class="nav-item"
+             data-page="attendance">
+
+            <i class="fa-solid fa-user-check"></i>
+
+            <span>
+                আমার উপস্থিতি
+            </span>
+
+        </div>
+
+        <div class="nav-item"
+             data-page="homework">
+
+            <i class="fa-solid fa-book-open-reader"></i>
+
+            <span>
+                দৈনিক বাড়ির কাজ
+            </span>
+
+        </div>
+
+
+<a href="daily-reading.html?view=student">
+  দৈনিক পড়া
+</a>
+       
+        <div class="nav-item"
+             data-page="progress">
+
+            <i class="fa-solid fa-chart-line"></i>
+
+            <span>
+                অগ্রগতি
+            </span>
+
+        </div>
+
+
+        <div class="menu-title">
+            Finance
+        </div>
+
+
+        <div class="nav-item"
+             data-page="fees">
+
+            <i class="fa-solid fa-money-bill-wave"></i>
+
+            <span>
+                ফি / পেমেন্ট
+            </span>
+
+        </div>
+
+
+        <div class="menu-title">
+            Quran & Islamic Studies
+        </div>
+
+
+        <div class="nav-item"
+             data-page="nazera">
+
+            <i class="fa-solid fa-book-quran"></i>
+
+            <span>
+                নাজেরা অগ্রগতি
+            </span>
+
+        </div>
+
+
+        <div class="nav-item"
+             data-page="hifz">
+
+            <i class="fa-solid fa-quran"></i>
+
+            <span>
+                হিফজ অগ্রগতি
+            </span>
+
+        </div>
+
+
+        <div class="nav-item"
+             data-page="quran">
+
+            <i class="fa-solid fa-book-open"></i>
+
+            <span>
+                কুরআন / আমপারা
+            </span>
+
+        </div>
+
+
+        <div class="nav-item"
+             data-page="dua">
+
+            <i class="fa-solid fa-book-bookmark"></i>
+
+            <span>
+                দোয়া ও হাদিস
+            </span>
+
+        </div>
+
+
+        <div class="menu-title">
+            Other
+        </div>
+
+
+        <div class="nav-item"
+             data-page="behavior">
+
+            <i class="fa-solid fa-user-shield"></i>
+
+            <span>
+                আচরণ ও শৃঙ্খলা
+            </span>
+
+        </div>
+
+
+        <div class="nav-item"
+             data-page="notices">
+
+            <i class="fa-solid fa-bullhorn"></i>
+
+            <span>
+                নোটিশ
+            </span>
+
+        </div>
+
+
+        <div class="nav-item"
+             data-page="reports">
+
+            <i class="fa-solid fa-file-lines"></i>
+
+            <span>
+                রিপোর্ট
+            </span>
+
+        </div>
+
+
+        <div class="nav-item"
+             id="homeBtn">
+
+            <i class="fa-solid fa-globe"></i>
+
+            <span>
+                মূল ওয়েবসাইট
+            </span>
+
+        </div>
+
+
+        <div class="nav-item logout"
+             id="logoutBtn">
+
+            <i class="fa-solid fa-right-from-bracket"></i>
+
+            <span>
+                Logout
+            </span>
+
+        </div>
+
+    </div>
+
+</aside>
+
+
+<!-- =====================================================
+     MAIN
+===================================================== -->
+
+<main class="main">
+
+
+    <!-- TOPBAR -->
+
+    <header class="topbar">
+
+        <div class="topbar-left">
+
+            <button
+                class="top-btn menu-btn"
+                id="menuBtn">
+
+                <i class="fa-solid fa-bars"></i>
+
+            </button>
+
+
+            <div>
+
+                <h1>
+                    Student Dashboard
+                </h1>
+
+                <p>
+                    মাদরাসায়ে নূরুল কুরআন
+                </p>
+
+            </div>
+
+        </div>
+
+
+        <div class="top-actions">
+
+            <button
+                class="top-btn"
+                id="refreshBtn"
+                title="Refresh">
+
+                <i class="fa-solid fa-rotate"></i>
+
+            </button>
+
+        </div>
+
+    </header>
+
+
+    <!-- CONTENT -->
+
+    <div class="content">
+
+
+        <!-- ERROR -->
+
+        <div
+            class="error-box"
+            id="errorBox">
+        </div>
+
+
+        <!-- =================================================
+             HOME
+        ================================================== -->
+
+        <section
+            class="welcome"
+            id="home">
+
+            <div class="welcome-content">
+
+                <div class="welcome-label">
+                    STUDENT PORTAL
+                </div>
+
+                <h2 id="welcomeName">
+                    আসসালামু আলাইকুম
+                </h2>
+
+                <p>
+                    আপনার Student Dashboard-এ স্বাগতম।
+                    এখানে আপনার ফলাফল, উপস্থিতি, ফি,
+                    একাডেমিক তথ্য ও অগ্রগতি দেখা যাবে।
+                </p>
+
+            </div>
+
+        </section>
+
+
+        <!-- =================================================
+             SUMMARY
+        ================================================== -->
+
+        <section class="summary">
+
+
+            <div class="card summary-card">
+
+                <div class="summary-icon">
+                    <i class="fa-solid fa-square-poll-vertical"></i>
+                </div>
+
+                <div>
+
+                    <div class="summary-label">
+                        সর্বশেষ ফলাফল
+                    </div>
+
+                    <div
+                        class="summary-value"
+                        id="summaryResult">
+                        -
+                    </div>
+
+                </div>
+
+            </div>
+
+
+            <div class="card summary-card">
+
+                <div class="summary-icon">
+                    <i class="fa-solid fa-user-check"></i>
+                </div>
+
+                <div>
+
+                    <div class="summary-label">
+                        উপস্থিতি
+                    </div>
+
+                    <div
+                        class="summary-value"
+                        id="summaryAttendance">
+                        -
+                    </div>
+
+                </div>
+
+            </div>
+
+
+            <div class="card summary-card" style="cursor:pointer" onclick="document.getElementById('homework').scrollIntoView({behavior:'smooth'})">
+
+                <div class="summary-icon">
+                    <i class="fa-solid fa-book-open-reader"></i>
+                </div>
+
+                <div>
+                    <div class="summary-label">
+                        আজকের বাড়ির কাজ
+                    </div>
+                    <div class="summary-value" id="summaryHomework">
+                        -
+                    </div>
+                </div>
+
+            </div>
+
+            <div class="card summary-card">
+
+                <div class="summary-icon">
+                    <i class="fa-solid fa-money-bill-wave"></i>
+                </div>
+
+                <div>
+
+                    <div class="summary-label">
+                        পরিশোধিত ফি
+                    </div>
+
+                    <div
+                        class="summary-value"
+                        id="summaryPaid">
+                        ৳ 0
+                    </div>
+
+                </div>
+
+            </div>
+
+
+            <div class="card summary-card">
+
+                <div class="summary-icon">
+                    <i class="fa-solid fa-chart-line"></i>
+                </div>
+
+                <div>
+
+                    <div class="summary-label">
+                        অগ্রগতি
+                    </div>
+
+                    <div
+                        class="summary-value"
+                        id="summaryProgress">
+                        -
+                    </div>
+
+                </div>
+
+            </div>
+
+        </section>
+
+
+        <!-- =================================================
+             PROFILE
+        ================================================== -->
+
+        <section
+            class="card profile-card"
+            id="profile">
+
+
+            <div
+                class="profile-photo"
+                id="profilePhoto">
+
+                <i class="fa-solid fa-user"></i>
+
+            </div>
+
+
+            <div class="profile-info">
+
+                <h2 id="profileName">
+                    শিক্ষার্থী
+                </h2>
+
+
+                <div class="info-grid">
+
+
+                    <div class="info-item">
+
+                        <small>
+                            Student ID
+                        </small>
+
+                        <strong
+                            id="profileStudentId">
+                            -
+                        </strong>
+
+                    </div>
+
+
+                    <div class="info-item">
+
+                        <small>
+                            Roll Number
+                        </small>
+
+                        <strong
+                            id="profileRoll">
+                            -
+                        </strong>
+
+                    </div>
+
+
+                    <div class="info-item">
+
+                        <small>
+                            Class
+                        </small>
+
+                        <strong
+                            id="profileClass">
+                            -
+                        </strong>
+
+                    </div>
+
+
+                    <div class="info-item">
+
+                        <small>
+                            Session / Year
+                        </small>
+
+                        <strong
+                            id="profileSession">
+                            -
+                        </strong>
+
+                    </div>
+
+
+                    <div class="info-item">
+
+                        <small>
+                            Father's Name
+                        </small>
+
+                        <strong
+                            id="profileFather">
+                            -
+                        </strong>
+
+                    </div>
+
+
+                    <div class="info-item">
+
+                        <small>
+                            Mother's Name
+                        </small>
+
+                        <strong
+                            id="profileMother">
+                            -
+                        </strong>
+
+                    </div>
+
+
+                    <div class="info-item">
+
+                        <small>
+                            Mobile
+                        </small>
+
+                        <strong
+                            id="profilePhone">
+                            -
+                        </strong>
+
+                    </div>
+
+
+                    <div class="info-item">
+
+                        <small>
+                            Status
+                        </small>
+
+                        <strong
+                            id="profileStatus">
+                            -
+                        </strong>
+
+                    </div>
+
+
+                </div>
+
+            </div>
+
+        </section>
+
+
+        <!-- =================================================
+             ACADEMIC
+        ================================================== -->
+
+        <section
+            class="section"
+            id="academic">
+
+            <div class="section-title">
+
+                <div class="section-title-left">
+
+                    <i class="fa-solid fa-graduation-cap"></i>
+
+                    <h2>
+                        একাডেমিক তথ্য
+                    </h2>
+
+                </div>
+
+            </div>
+
+
+            <div class="academic-grid">
+
+
+                <div class="academic-box">
+
+                    <i class="fa-solid fa-layer-group"></i>
+
+                    <small>
+                        শ্রেণি
+                    </small>
+
+                    <strong
+                        id="academicClass">
+                        -
+                    </strong>
+
+                </div>
+
+
+                <div class="academic-box">
+
+                    <i class="fa-solid fa-calendar"></i>
+
+                    <small>
+                        শিক্ষাবর্ষ
+                    </small>
+
+                    <strong
+                        id="academicSession">
+                        -
+                    </strong>
+
+                </div>
+
+
+                <div class="academic-box">
+
+                    <i class="fa-solid fa-id-card"></i>
+
+                    <small>
+                        Roll / Student ID
+                    </small>
+
+                    <strong
+                        id="academicRoll">
+                        -
+                    </strong>
+
+                </div>
+
+
+            </div>
+
+        </section>
+
+
+        <!-- =================================================
+             RESULTS
+        ================================================== -->
+
+        <section
+            class="section"
+            id="results">
+
+            <div class="section-title">
+
+                <div class="section-title-left">
+
+                    <i class="fa-solid fa-square-poll-vertical"></i>
+
+                    <h2>
+                        আমার ফলাফল
+                    </h2>
+
+                </div>
+
+                <button
+                    class="refresh-btn"
+                    onclick="loadResults()">
+
+                    <i class="fa-solid fa-rotate"></i>
+
+                </button>
+
+            </div>
+
+
+            <div
+                id="studentResults"
+                class="loading">
+
+                ফলাফল লোড হচ্ছে...
+
+            </div>
+
+        </section>
+
+
+        <!-- =================================================
+             SUBJECTS
+        ================================================== -->
+
+        <section
+            class="section"
+            id="subjects">
+
+            <div class="section-title">
+
+                <div class="section-title-left">
+
+                    <i class="fa-solid fa-book"></i>
+
+                    <h2>
+                        আমার বিষয়সমূহ
+                    </h2>
+
+                </div>
+
+                <button
+                    class="refresh-btn"
+                    onclick="loadSubjects()">
+
+                    <i class="fa-solid fa-rotate"></i>
+
+                </button>
+
+            </div>
+
+
+            <div id="subjectClassInfo"></div>
+
+
+            <div
+                id="studentSubjects"
+                class="loading">
+
+                বিষয় লোড হচ্ছে...
+
+            </div>
+
+        </section>
+
+
+        <!-- =================================================
+             EXAMS
+        ================================================== -->
+
+        <section
+            class="section"
+            id="exams">
+
+            <div class="section-title">
+
+                <div class="section-title-left">
+
+                    <i class="fa-solid fa-file-pen"></i>
+
+                    <h2>
+                        পরীক্ষার তথ্য
+                    </h2>
+
+                </div>
+
+            </div>
+
+
+            <div
+                id="studentExams"
+                class="loading">
+
+                পরীক্ষার তথ্য লোড হচ্ছে...
+
+            </div>
+
+        </section>
+
+
+        <!-- =================================================
+             ATTENDANCE
+        ================================================== -->
+
+        <section
+            class="section"
+            id="attendance">
+
+            <div class="section-title">
+
+                <div class="section-title-left">
+
+                    <i class="fa-solid fa-user-check"></i>
+
+                    <h2>
+                        আমার উপস্থিতি
+                    </h2>
+
+                </div>
+
+            </div>
+
+
+            <div
+                id="studentAttendance"
+                class="loading">
+
+                উপস্থিতির তথ্য লোড হচ্ছে...
+
+            </div>
+
+        </section>
+
+
+        <!-- =================================================
+             FEES
+        ================================================== -->
+
+        <section
+            class="section"
+            id="fees">
+
+            <div class="section-title">
+
+                <div class="section-title-left">
+
+                    <i class="fa-solid fa-money-bill-wave"></i>
+
+                    <h2>
+                        ফি / পেমেন্ট
+                    </h2>
+
+                </div>
+
+            </div>
+
+
+            <div
+                id="studentFees"
+                class="loading">
+
+                ফি তথ্য লোড হচ্ছে...
+
+            </div>
+
+        </section>
+
+
+        <!-- =================================================
+             NAZERA
+        ================================================== -->
+
+        <section
+            class="section"
+            id="nazera">
+
+            <div class="section-title">
+
+                <div class="section-title-left">
+
+                    <i class="fa-solid fa-book-quran"></i>
+
+                    <h2>
+                        নাজেরা অগ্রগতি
+                    </h2>
+
+                </div>
+
+            </div>
+
+
+            <div
+                id="studentNazera"
+                class="loading">
+
+                নাজেরা তথ্য লোড হচ্ছে...
+
+            </div>
+
+        </section>
+
+
+        <!-- =================================================
+             HIFZ
+        ================================================== -->
+
+        <section
+            class="section"
+            id="hifz">
+
+            <div class="section-title">
+
+                <div class="section-title-left">
+
+                    <i class="fa-solid fa-quran"></i>
+
+                    <h2>
+                        হিফজ অগ্রগতি
+                    </h2>
+
+                </div>
+
+            </div>
+
+
+            <div
+                id="studentHifz"
+                class="loading">
+
+                হিফজ তথ্য লোড হচ্ছে...
+
+            </div>
+
+        </section>
+
+
+        <!-- =================================================
+             QURAN
+        ================================================== -->
+
+        <section
+            class="section"
+            id="quran">
+
+            <div class="section-title">
+
+                <div class="section-title-left">
+
+                    <i class="fa-solid fa-book-open"></i>
+
+                    <h2>
+                        কুরআন / আমপারা
+                    </h2>
+
+                </div>
+
+            </div>
+
+
+            <div
+                id="studentQuran"
+                class="loading">
+
+                কুরআন / আমপারা তথ্য লোড হচ্ছে...
+
+            </div>
+
+        </section>
+
+
+        <!-- =================================================
+             DUA
+        ================================================== -->
+
+        <section
+            class="section"
+            id="dua">
+
+            <div class="section-title">
+
+                <div class="section-title-left">
+
+                    <i class="fa-solid fa-book-bookmark"></i>
+
+                    <h2>
+                        দোয়া ও হাদিস
+                    </h2>
+
+                </div>
+
+            </div>
+
+
+            <div
+                id="studentDua"
+                class="loading">
+
+                দোয়া ও হাদিস তথ্য লোড হচ্ছে...
+
+            </div>
+
+        </section>
+
+
+        <!-- =================================================
+             BEHAVIOR
+        ================================================== -->
+
+        <section
+            class="section"
+            id="behavior">
+
+            <div class="section-title">
+
+                <div class="section-title-left">
+
+                    <i class="fa-solid fa-user-shield"></i>
+
+                    <h2>
+                        আচরণ ও শৃঙ্খলা
+                    </h2>
+
+                </div>
+
+            </div>
+
+
+            <div
+                id="studentBehavior"
+                class="loading">
+
+                আচরণ ও শৃঙ্খলার তথ্য লোড হচ্ছে...
+
+            </div>
+
+        </section>
+
+
+        <!-- =================================================
+             NOTICES
+        ================================================== -->
+
+        <section
+            class="section"
+            id="homework">
+
+            <div class="section-title">
+
+                <div class="section-title-left">
+
+                    <i class="fa-solid fa-book-open-reader"></i>
+
+                    <h2>
+                        দৈনিক বাড়ির কাজ
+                    </h2>
+
+                </div>
+
+            </div>
+
+            <div
+                id="studentHomework"
+                class="loading">
+
+                বাড়ির কাজ লোড হচ্ছে...
+
+            </div>
+
+        </section>
+
+
+        <section
+            class="section"
+            id="notices">
+
+            <div class="section-title">
+
+                <div class="section-title-left">
+
+                    <i class="fa-solid fa-bullhorn"></i>
+
+                    <h2>
+                        নোটিশ
+                    </h2>
+
+                </div>
+
+            </div>
+
+
+            <div
+                id="studentNotices"
+                class="loading">
+
+                নোটিশ লোড হচ্ছে...
+
+            </div>
+
+        </section>
+
+
+        <!-- =================================================
+             REPORTS
+        ================================================== -->
+
+        <section
+            class="section"
+            id="reports">
+
+            <div class="section-title">
+
+                <div class="section-title-left">
+
+                    <i class="fa-solid fa-file-lines"></i>
+
+                    <h2>
+                        রিপোর্ট ও সার্টিফিকেট
+                    </h2>
+
+                </div>
+
+            </div>
+
+
+            <div
+                id="studentReports"
+                class="loading">
+
+                রিপোর্ট লোড হচ্ছে...
+
+            </div>
+
+        </section>
+
+
+        <!-- FOOTER -->
+
+        <footer class="footer">
+
+            <strong>
+                মাদরাসায়ে নূরুল কুরআন
+            </strong>
+
+            <br>
+
+            Student Management System
+
+            <br>
+
+            © 2026 All Rights Reserved
+
+        </footer>
+
+
+    </div>
+
+</main>
+
+
+
+<script>
+
+/* =====================================================
+   SUPABASE
+===================================================== */
+
+const SUPABASE_URL =
+"https://qavublwhqiqsgpcmfyft.supabase.co";
+
+const SUPABASE_KEY =
+"sb_publishable_AKYAjFdlgz7r2IyjKk9GWA_-QDuDPKQ";
+
+const db =
+window.supabase.createClient(
+    SUPABASE_URL,
+    SUPABASE_KEY
+);
+
+
+/* =====================================================
+   GLOBAL
+===================================================== */
+
+let currentStudent = null;
+
+
+/* =====================================================
+   HELPERS
+===================================================== */
+
+function esc(value){
+
+    return String(value ?? "-")
+        .replace(/[&<>"']/g,function(c){
+
+            return {
+                "&":"&amp;",
+                "<":"&lt;",
+                ">":"&gt;",
+                '"':"&quot;",
+                "'":"&#039;"
+            }[c];
+
+        });
+
+}
+
+
+function money(value){
+
+    const n =
+        Number(
+            String(value ?? 0)
+                .replace(/,/g,"")
+                .replace(/[৳$]/g,"")
+        ) || 0;
+
+    return "৳ " +
+        n.toLocaleString("en-US");
+
+}
+
+
+function valueOf(obj,keys,fallback="-"){
+
+    if(!obj)
+        return fallback;
+
+    for(const key of keys){
+
+        if(
+            obj[key] !== undefined &&
+            obj[key] !== null &&
+            String(obj[key]).trim() !== ""
+        ){
+
+            return obj[key];
+
+        }
+
+    }
+
+    return fallback;
+
+}
+
+
+function studentId(){
+
+    return valueOf(
+        currentStudent,
+        ["student_id","studentId"],
+        "-"
+    );
+
+}
+
+
+function dbStudentId(){
+
+    return currentStudent?.id || null;
+
+}
+
+
+function rollNumber(){
+
+    return valueOf(
+        currentStudent,
+        ["roll_number","roll_no","roll","current_roll","previous_roll","rollnumber","student_roll"],
+        "-"
+    );
+
+}
+
+
+function studentName(){
+
+    return valueOf(
+        currentStudent,
+        ["name","student_name","full_name"],
+        "শিক্ষার্থী"
+    );
+
+}
+
+
+function className(){
+
+    return (
+        currentStudent?.classes?.name ||
+        valueOf(
+            currentStudent,
+            [
+                "class_name",
+                "class",
+                "className"
+            ],
+            "-"
+        )
+    );
+
+}
+
+
+function sessionName(){
+
+    return valueOf(
+        currentStudent,
+        [
+            "session",
+            "academic_session",
+            "year"
+        ],
+        "-"
+    );
+
+}
+
+
+/* =====================================================
+   ERROR
+===================================================== */
+
+function showError(message){
+
+    const box =
+        document.getElementById(
+            "errorBox"
+        );
+
+    box.style.display="block";
+
+    box.innerHTML =
+        `<strong>সমস্যা:</strong> ${esc(message)}`;
+
+}
+
+
+function hideError(){
+
+    document.getElementById(
+        "errorBox"
+    ).style.display="none";
+
+}
+
+
+/* =====================================================
+   TABLE RENDER
+===================================================== */
+
+function renderTable(
+    elementId,
+    rows,
+    columns
+){
+
+    const box =
+        document.getElementById(
+            elementId
+        );
+
+    if(!box)
+        return;
+
+
+    if(!rows || !rows.length){
+
+        box.innerHTML = `
+            <div class="student-empty">
+
+                <i class="fa-regular fa-folder-open"></i>
+
+                Admin এখনো কোনো তথ্য যোগ করেনি।
+
+            </div>
+        `;
+
+        return;
+
+    }
+
+
+    box.innerHTML = `
+
+        <div class="table-wrap">
+
+            <table class="student-data-table">
+
+                <thead>
+
+                    <tr>
+
+                        ${columns.map(c=>`
+
+                            <th>
+                                ${esc(c.label)}
+                            </th>
+
+                        `).join("")}
+
+                    </tr>
+
+                </thead>
+
+
+                <tbody>
+
+                    ${rows.map(row=>`
+
+                        <tr>
+
+                            ${columns.map(c=>`
+
+                                <td>
+
+                                    ${esc(
+
+                                        typeof c.value === "function"
+
+                                        ? c.value(row)
+
+                                        : row[c.value]
+
+                                    )}
+
+                                </td>
+
+                            `).join("")}
+
+                        </tr>
+
+                    `).join("")}
+
+                </tbody>
+
+            </table>
+
+        </div>
+
+    `;
+
+}
+
+
+/* =====================================================
+   VERIFY STUDENT
+===================================================== */
+
+async function verifyStudent(){
+
+    const raw = sessionStorage.getItem("madrasa_student_login") ||
+                localStorage.getItem("madrasa_student_login");
+
+    if(!raw){
+        location.href = "login.html";
+        return false;
+    }
+
+    try{
+        const login = JSON.parse(raw);
+        const studentIdValue = String(login.student_id || "").trim();
+        const savedPhone = String(login.mobile || login.phone || "").trim();
+
+        if(!studentIdValue || !savedPhone){
+            showError("Student Login Session অসম্পূর্ণ। অনুগ্রহ করে আবার Login করুন।");
+            return false;
+        }
+
+        /*
+          students টেবিলে সরাসরি SELECT করা যাবে না:
+          RLS অনুযায়ী anonymous visitor-এর read access নেই।
+          নিরাপদ SECURITY DEFINER RPC দিয়ে ID + phone যাচাই করা হয়।
+        */
+        const result = await db.rpc("verify_student_login", {
+            p_student_id: studentIdValue,
+            p_phone: savedPhone
+        });
+
+        if(result.error){
+            console.error("Student RPC verification error:", result.error);
+            showError("শিক্ষার্থীর তথ্য যাচাই করা যাচ্ছে না। ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।");
+            return false;
+        }
+
+        const student = Array.isArray(result.data) ? result.data[0] : result.data;
+
+        if(!student){
+            sessionStorage.removeItem("madrasa_student_login");
+            localStorage.removeItem("madrasa_student_login");
+            sessionStorage.removeItem("madrasa_login_role");
+            location.href = "login.html";
+            return false;
+        }
+
+        /* RPC-এর নিরাপদ ফলাফলকে Dashboard-এর প্রত্যাশিত shape-এ রাখা */
+        currentStudent = {
+            ...student,
+            id: student.id || login.id || null,
+            student_id: student.student_id || studentIdValue,
+            roll_number: student.roll_number ?? student.roll_no ?? student.roll ?? student.current_roll ?? student.previous_roll ?? student.rollnumber ?? student.student_roll ?? login.roll_number ?? login.roll_no ?? login.roll ?? login.current_roll ?? login.previous_roll ?? "",
+            phone: student.phone || student.mobile || savedPhone,
+            mobile: student.mobile || student.phone || savedPhone,
+            class_id: student.class_id || login.class_id || null,
+            class_name: student.class_name || student.class || login.class_name || login.class || "",
+            session: student.session || student.academic_session || login.session || "",
+            name: student.name || student.student_name || login.name || "",
+            classes: null
+        };
+
+        /* ক্লাসের নাম পাওয়া গেলে ঐচ্ছিকভাবে যুক্ত হবে; ব্যর্থ হলে Login বন্ধ হবে না। */
+        if(currentStudent.class_id){
+            try{
+                const classResult = await db
+                    .from("classes")
+                    .select("name")
+                    .eq("id", currentStudent.class_id)
+                    .maybeSingle();
+                if(!classResult.error && classResult.data){
+                    currentStudent.classes = classResult.data;
+                    if(!currentStudent.class_name) currentStudent.class_name = classResult.data.name || "";
+                }
+            }catch(classError){
+                console.warn("Class name lookup skipped:", classError);
+            }
+        }
+
+        /* যাচাইকৃত session দুই storage-এ একইভাবে আপডেট */
+        const verifiedLogin = {
+            ...login,
+            id: currentStudent.id,
+            student_id: currentStudent.student_id,
+            mobile: currentStudent.phone,
+            name: currentStudent.name,
+            roll_number: currentStudent.roll_number || login.roll_number || "",
+            class_id: currentStudent.class_id,
+            class_name: currentStudent.class_name || login.class_name || "",
+            session: currentStudent.session,
+            login_time: login.login_time || Date.now()
+        };
+        sessionStorage.setItem("madrasa_student_login", JSON.stringify(verifiedLogin));
+        localStorage.setItem("madrasa_student_login", JSON.stringify(verifiedLogin));
+
+        return true;
+
+    }catch(error){
+        console.error("Student verification failed:", error);
+        showError("Student Dashboard যাচাই করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।");
+        return false;
+    }
+}
+
+/* =====================================================
+   PROFILE
+===================================================== */
+
+function loadProfile(){
+
+    const name =
+        studentName();
+
+    const sid =
+        studentId();
+
+    const roll =
+        rollNumber();
+
+    const cls =
+        className();
+
+    const session =
+        sessionName();
+
+
+    document.getElementById(
+        "studentName"
+    ).textContent=name;
+
+
+    document.getElementById(
+        "studentId"
+    ).textContent=sid;
+
+
+    document.getElementById(
+        "welcomeName"
+    ).textContent =
+        "আসসালামু আলাইকুম, "+name;
+
+
+    document.getElementById(
+        "profileName"
+    ).textContent=name;
+
+
+    document.getElementById(
+        "profileStudentId"
+    ).textContent=sid;
+
+
+    document.getElementById(
+        "profileRoll"
+    ).textContent=roll;
+
+
+    document.getElementById(
+        "profileClass"
+    ).textContent=cls;
+
+
+    document.getElementById(
+        "profileSession"
+    ).textContent=session;
+
+
+    document.getElementById(
+        "profileFather"
+    ).textContent =
+        valueOf(
+            currentStudent,
+            ["father_name","father"],
+            "-"
+        );
+
+
+    document.getElementById(
+        "profileMother"
+    ).textContent =
+        valueOf(
+            currentStudent,
+            ["mother_name","mother"],
+            "-"
+        );
+
+
+    document.getElementById(
+        "profilePhone"
+    ).textContent =
+        valueOf(
+            currentStudent,
+            ["phone","mobile"],
+            "-"
+        );
+
+
+    document.getElementById(
+        "profileStatus"
+    ).textContent =
+        valueOf(
+            currentStudent,
+            ["status","student_status"],
+            "Active"
+        );
+
+
+    document.getElementById(
+        "academicClass"
+    ).textContent=cls;
+
+
+    document.getElementById(
+        "academicSession"
+    ).textContent=session;
+
+
+    document.getElementById(
+        "academicRoll"
+    ).textContent =
+        roll+" / "+sid;
+
+
+    const photo =
+        currentStudent.photo_url;
+
+
+    if(photo){
+
+        document.getElementById(
+            "profilePhoto"
+        ).innerHTML =
+            `<img
+                src="${esc(photo)}"
+                alt="Student Photo"
+            >`;
+
+
+        document.getElementById(
+            "miniAvatar"
+        ).innerHTML =
+            `<img
+                src="${esc(photo)}"
+                alt="Student"
+            >`;
+
+    }
+
+}
+
+
+/* =====================================================
+   RESULTS
+===================================================== */
+
+
+/* Class merit: একই শ্রেণি + সেশন + পরীক্ষা অনুযায়ী মোট প্রাপ্ত নম্বর */
+async function mnqGetClassMerit(student, session, examKey, client){
+    if(!student || !student.class_id || !session || !examKey) return null;
+    const dbx = client || db;
+    const sr = await dbx.from("students").select("id,student_id,class_id").eq("class_id", student.class_id);
+    if(sr.error) throw sr.error;
+
+    const aliasMap = {}, ids = [];
+    (sr.data || []).forEach(x => {
+        const canonical = String(x.student_id ?? x.id);
+        [x.id, x.student_id].forEach(v => {
+            if(v !== null && v !== undefined && String(v).trim() !== ""){
+                aliasMap[String(v)] = canonical;
+                ids.push(String(v));
+            }
+        });
+    });
+    const uniqueIds = [...new Set(ids)];
+    if(!uniqueIds.length) return null;
+
+    const rr = await dbx.from("results").select("student_id,marks,published,published_at")
+        .in("student_id", uniqueIds).eq("session", session).eq("exam_name", examKey).eq("published", true);
+    if(rr.error) throw rr.error;
+
+    const now = Date.now(), totals = {};
+    (rr.data || []).forEach(r => {
+        if(r.published !== true && r.published !== "true") return;
+        const at = r.published_at ? new Date(r.published_at).getTime() : 0;
+        if(at && (!Number.isFinite(at) || at > now)) return;
+        const canonical = aliasMap[String(r.student_id)];
+        if(canonical) totals[canonical] = (totals[canonical] || 0) + Number(r.marks || 0);
+    });
+
+    const mineCandidates = [student.student_id, student.id].filter(v => v !== null && v !== undefined)
+        .map(v => aliasMap[String(v)] || String(v));
+    const mine = mineCandidates.find(k => Object.prototype.hasOwnProperty.call(totals, k));
+    if(!mine) return null;
+
+    const ranked = Object.entries(totals).sort((a,b) => b[1] - a[1]);
+    let rank = 0, last = null;
+    for(let i=0; i<ranked.length; i++){
+        if(last === null || ranked[i][1] !== last) rank = i + 1;
+        if(ranked[i][0] === mine) return {rank, total: totals[mine], count: ranked.length};
+        last = ranked[i][1];
+    }
+    return null;
+}
+
+async function loadResults(){
+
+    const box = document.getElementById("studentResults");
+
+    box.innerHTML = `<div class="loading">ফলাফল লোড হচ্ছে...</div>`;
+
+    /*
+      পুরোনো ও নতুন দুই ধরনের Result student_id সংরক্ষণ সমর্থন:
+      - students.id
+      - students.student_id
+      আগে শুধু students.student_id দিয়ে খোঁজার কারণে অনেক Result বাদ পড়ত।
+    */
+    const studentKeys = [...new Set([
+        currentStudent?.id,
+        currentStudent?.student_id,
+        studentId()
+    ].filter(v => v !== undefined && v !== null && String(v).trim() !== "")
+     .map(v => String(v).trim()))];
+
+    if(!studentKeys.length){
+        box.innerHTML = `<div class="student-empty">শিক্ষার্থীর আইডি পাওয়া যায়নি। আবার লগইন করুন।</div>`;
+        return;
+    }
+
+    const response = await db
+        .from("results")
+        .select("*")
+        .in("student_id", studentKeys)
+        .order("id",{ascending:false});
+
+    if(response.error){
+
+        box.innerHTML = `<div class="student-empty">ফলাফল এখনো প্রকাশিত হয়নি।</div>`;
+
+        return;
+    }
+
+    const now = Date.now();
+
+    const rows = (response.data || []).filter(r => {
+        const isPublished = r.published === true || r.published === "true";
+        const publishTime = r.published_at ? new Date(r.published_at).getTime() : 0;
+        return isPublished && (!publishTime || (Number.isFinite(publishTime) && publishTime <= now));
+    });
+
+    let subjectMap = {};
+
+    try{
+        const sj = await db.from("subjects").select("*");
+        (sj.data || []).forEach(x => {
+            subjectMap[String(x.id)] = x.subject_name || x.name || x.title || "";
+        });
+    }catch(e){}
+
+    if(!rows.length){
+
+        box.innerHTML = `<div class="student-empty"><i class="fa-regular fa-folder-open"></i> ফলাফল এখনো প্রকাশিত হয়নি।</div>`;
+
+        return;
+    }
+
+    const meritCache={};
+    for(const r of rows){
+        const key=String(r.session||"")+"||"+String(r.exam_name||r.exam||"");
+        if(!(key in meritCache)){ try{ meritCache[key]=await mnqGetClassMerit(currentStudent || {student_id:String(studentId()),class_id:currentStudent?.class_id},r.session,r.exam_name||r.exam,db); }catch(e){ console.warn("Merit position:",e); meritCache[key]=null; } }
+        r.__meritPosition=meritCache[key] ? (meritCache[key].rank+" / "+meritCache[key].count) : "-";
+    }
+
+    renderTable(
+        "studentResults",
+        rows,
+        [
+            { label:"পরীক্ষা", value:r => r.exam_name || r.exam || "-" },
+            { label:"শ্রেণি", value:r => className() || "-" },
+            { label:"রোল", value:r => rollNumber() || "-" },
+            { label:"শ্রেণিতে মেধাস্থান", value:r => r.__meritPosition || "-" },
+            { label:"বিষয়", value:r => r.subject_name || subjectMap[String(r.subject_id)] || r.subject || "-" },
+            { label:"প্রাপ্ত নম্বর", value:r => r.marks ?? "-" },
+            { label:"গ্রেড", value:r => r.grade || "-" },
+            { label:"GPA", value:r => r.gpa ?? "-" },
+            { label:"সেশন", value:r => r.session || "-" }
+        ]
+    );
+
+    const el = document.getElementById("summaryResult");
+
+    if(el)
+        el.textContent = (rows[0].exam_name || "ফলাফল") + " — প্রকাশিত";
+}
+
+
+/* =====================================================
+   SUBJECTS
+   =====================================================
+
+   IMPORTANT:
+
+   এখানে Subject কখনোই সব দেখাবে না।
+
+   Student-এর class_id থাকলে:
+       subjects.class_id === students.class_id
+
+   class_id না থাকলে:
+       subjects.class_name === students.class_name
+
+   কোনো match না হলে:
+       EMPTY দেখাবে।
+
+   অর্থাৎ অন্য Class-এর Subject fallback হিসেবে
+   দেখানো হবে না।
+===================================================== */
+
+async function loadSubjects(){
+
+    const box =
+        document.getElementById(
+            "studentSubjects"
+        );
+
+    const classInfo =
+        document.getElementById(
+            "subjectClassInfo"
+        );
+
+
+    box.innerHTML = `
+        <div class="loading">
+
+            <i class="fa-solid fa-spinner fa-spin"></i>
+
+            বিষয় লোড হচ্ছে...
+
+        </div>
+    `;
+
+
+    /* -------------------------------------------------
+       STUDENT CLASS
+    ------------------------------------------------- */
+
+    const studentClassId =
+        currentStudent?.class_id ??
+        currentStudent?.classId ??
+        null;
+
+
+    const studentClassName =
+        currentStudent?.classes?.name ||
+        currentStudent?.class_name ||
+        currentStudent?.class ||
+        currentStudent?.className ||
+        "";
+
+
+    const cleanStudentClassId =
+        studentClassId !== null &&
+        studentClassId !== undefined
+            ? String(
+                studentClassId
+            ).trim()
+            : "";
+
+
+    const cleanStudentClassName =
+        String(
+            studentClassName || ""
+        )
+        .trim()
+        .toLowerCase();
+
+
+    /* -------------------------------------------------
+       CLASS BADGE
+    ------------------------------------------------- */
+
+    if(
+        studentClassName ||
+        cleanStudentClassId
+    ){
+
+        classInfo.innerHTML = `
+            <div class="class-badge">
+
+                <i class="fa-solid fa-graduation-cap"></i>
+
+                আপনার শ্রেণি:
+
+                <strong>
+                    ${esc(
+                        studentClassName ||
+                        cleanStudentClassId
+                    )}
+                </strong>
+
+            </div>
+        `;
+
+    }else{
+
+        classInfo.innerHTML="";
+
+    }
+
+
+    /* -------------------------------------------------
+       CLASS MISSING
+    ------------------------------------------------- */
+
+    if(
+        !cleanStudentClassId &&
+        !cleanStudentClassName
+    ){
+
+        box.innerHTML = `
+            <div class="student-empty">
+
+                <i class="fa-solid fa-triangle-exclamation"></i>
+
+                শিক্ষার্থীর শ্রেণির তথ্য পাওয়া যায়নি।
+
+                <br>
+
+                <small>
+                    Admin Dashboard থেকে শিক্ষার্থীর Class নির্ধারণ করুন।
+                </small>
+
+            </div>
+        `;
+
+        return;
+
+    }
+
+
+    /* -------------------------------------------------
+       LOAD SUBJECTS
+    ------------------------------------------------- */
+
+    const response =
+        await db
+        .from("subjects")
+        .select("*");
+
+
+    if(response.error){
+
+        console.error(
+            "Subjects Error:",
+            response.error
+        );
+
+
+        box.innerHTML = `
+            <div class="student-empty">
+
+                <i class="fa-solid fa-triangle-exclamation"></i>
+
+                বিষয় তথ্য লোড করা যায়নি।
+
+                <br>
+
+                <small>
+                    ${esc(
+                        response.error.message ||
+                        "Database error"
+                    )}
+                </small>
+
+            </div>
+        `;
+
+        return;
+
+    }
+
+
+    const allSubjects =
+        response.data || [];
+
+
+    /* -------------------------------------------------
+       STRICT CLASS FILTER
+    ------------------------------------------------- */
+
+    const rows =
+        allSubjects.filter(subject=>{
+
+            const subjectClassId =
+                subject.class_id ??
+                subject.classId ??
+                null;
+
+
+            const subjectClassName =
+                subject.class_name ??
+                subject.class ??
+                subject.className ??
+                "";
+
+
+            const cleanSubjectClassId =
+                subjectClassId !== null &&
+                subjectClassId !== undefined
+                    ? String(
+                        subjectClassId
+                    ).trim()
+                    : "";
+
+
+            const cleanSubjectClassName =
+                String(
+                    subjectClassName || ""
+                )
+                .trim()
+                .toLowerCase();
+
+
+            /* -----------------------------------------
+               FIRST PRIORITY:
+               CLASS ID
+            ----------------------------------------- */
+
+            // Subject class ID অথবা class name—যেকোনো একটির সাথে মিললেই দেখাবে।
+            if(cleanStudentClassId && cleanSubjectClassId &&
+               cleanSubjectClassId === cleanStudentClassId){
+                return true;
+            }
+
+            if(cleanStudentClassName && cleanSubjectClassName &&
+               cleanSubjectClassName === cleanStudentClassName){
+                return true;
+            }
+
+            // Class নির্ধারিত নয় এমন common subject-ও দেখাবে।
+            if(!cleanSubjectClassId && !cleanSubjectClassName){
+                return true;
+            }
+
+            return false;
+
+        });
+
+
+    console.log(
+        "Student:",
+        currentStudent
+    );
+
+    console.log(
+        "Student Class ID:",
+        cleanStudentClassId
+    );
+
+    console.log(
+        "Student Class Name:",
+        studentClassName
+    );
+
+    console.log(
+        "All Subjects:",
+        allSubjects
+    );
+
+    console.log(
+        "Class Wise Subjects:",
+        rows
+    );
+
+
+    /* -------------------------------------------------
+       NO SUBJECT
+    ------------------------------------------------- */
+
+    if(!rows.length){
+
+        box.innerHTML = `
+            <div class="student-empty">
+
+                <i class="fa-regular fa-folder-open"></i>
+
+                <strong>
+                    ${esc(
+                        studentClassName ||
+                        "এই শ্রেণি"
+                    )}
+                </strong>
+
+                <br>
+
+                এই শ্রেণির জন্য এখনো কোনো বিষয় যোগ করা হয়নি।
+
+            </div>
+        `;
+
+        return;
+
+    }
+
+
+    /* -------------------------------------------------
+       SUBJECT CARDS
+    ------------------------------------------------- */
+
+    box.innerHTML = `
+
+        <div class="subject-grid">
+
+            ${rows.map((r,index)=>`
+
+                <div class="subject-card">
+
+                    <div class="subject-number">
+
+                        ${index + 1}
+
+                    </div>
+
+
+                    <h3>
+
+                        ${esc(
+                            r.subject_name ||
+                            r.name ||
+                            r.title ||
+                            "-"
+                        )}
+
+                    </h3>
+
+
+                    <div class="subject-meta">
+
+                        ${
+                            (
+                                r.subject_code ||
+                                r.code
+                            )
+                            ?
+                            `
+                            <span>
+
+                                <i class="fa-solid fa-hashtag"></i>
+
+                                ${esc(
+                                    r.subject_code ||
+                                    r.code
+                                )}
+
+                            </span>
+                            `
+                            :
+                            ""
+                        }
+
+
+                        ${
+                            (
+                                r.full_mark ??
+                                r.full_marks ??
+                                r.total_marks
+                            ) !== undefined &&
+                            (
+                                r.full_mark ??
+                                r.full_marks ??
+                                r.total_marks
+                            ) !== null
+                            ?
+                            `
+                            <span>
+
+                                <i class="fa-solid fa-star"></i>
+
+                                পূর্ণমান:
+
+                                ${esc(
+                                    r.full_mark ??
+                                    r.full_marks ??
+                                    r.total_marks
+                                )}
+
+                            </span>
+                            `
+                            :
+                            ""
+                        }
+
+
+                        ${
+                            (
+                                r.pass_mark ??
+                                r.passing_mark
+                            ) !== undefined &&
+                            (
+                                r.pass_mark ??
+                                r.passing_mark
+                            ) !== null
+                            ?
+                            `
+                            <span>
+
+                                <i class="fa-solid fa-check"></i>
+
+                                পাস:
+
+                                ${esc(
+                                    r.pass_mark ??
+                                    r.passing_mark
+                                )}
+
+                            </span>
+                            `
+                            :
+                            ""
+                        }
+
+                    </div>
+
+                </div>
+
+            `).join("")}
+
+        </div>
+
+    `;
+
+}
+
+
+/* =====================================================
+   EXAMS
+===================================================== */
+
+async function loadExams(){
+
+    const response =
+        await db
+        .from("exams")
+        .select("*")
+        .order(
+            "id",
+            {ascending:false}
+        );
+
+
+    if(response.error){
+
+        document.getElementById(
+            "studentExams"
+        ).innerHTML =
+            `<div class="student-empty">
+                পরীক্ষার তথ্য পাওয়া যায়নি।
+            </div>`;
+
+        return;
+
+    }
+
+
+    let rows =
+        response.data || [];
+
+
+    /* -------------------------------------------------
+       IF EXAMS HAVE CLASS ID, FILTER THEM
+       OTHERWISE SHOW GENERAL EXAMS
+    ------------------------------------------------- */
+
+    const classId =
+        currentStudent?.class_id;
+
+
+    if(classId){
+
+        const classFiltered =
+            rows.filter(r=>
+                r.class_id !== undefined &&
+                r.class_id !== null &&
+                String(r.class_id) ===
+                String(classId)
+            );
+
+
+        const general =
+            rows.filter(r=>
+                r.class_id === undefined ||
+                r.class_id === null ||
+                String(r.class_id).trim()===""
+            );
+
+
+        if(classFiltered.length){
+
+            rows=classFiltered;
+
+        }else if(general.length){
+
+            rows=general;
+
+        }else{
+
+            rows=[];
+
+        }
+
+    }
+
+
+    renderTable(
+        "studentExams",
+        rows,
+        [
+
+            {
+                label:"পরীক্ষার নাম",
+                value:r=>
+                    r.name ||
+                    r.exam_name ||
+                    "-"
+            },
+
+            {
+                label:"তারিখ",
+                value:r=>
+                    r.exam_date ||
+                    r.date ||
+                    "-"
+            },
+
+            {
+                label:"সেশন",
+                value:r=>
+                    r.session ||
+                    r.academic_session ||
+                    "-"
+            },
+
+            {
+                label:"বিবরণ",
+                value:r=>
+                    r.description ||
+                    "-"
+            }
+
+        ]
+    );
+
+}
+
+
+/* =====================================================
+   FEES
+===================================================== */
+
+async function loadFees(){
+
+    const response =
+        await db
+        .from("fees")
+        .select("*")
+        .eq(
+            "student_id",
+            String(studentId())
+        )
+        .order(
+            "id",
+            {ascending:false}
+        );
+
+
+    if(response.error){
+
+        document.getElementById(
+            "studentFees"
+        ).innerHTML =
+            `<div class="student-empty">
+                ফি তথ্য এখনো পাওয়া যায়নি।
+            </div>`;
+
+        return;
+
+    }
+
+
+    const rows =
+        response.data || [];
+
+
+    let paid=0;
+
+
+    rows.forEach(r=>{
+
+        paid +=
+            Number(
+                r.paid_amount ??
+                r.paid ??
+                0
+            ) || 0;
+
+    });
+
+
+    document.getElementById(
+        "summaryPaid"
+    ).textContent =
+        money(paid);
+
+
+    renderTable(
+        "studentFees",
+        rows,
+        [
+
+            {
+                label:"মাস",
+                value:r=>
+                    r.fee_month ||
+                    r.month ||
+                    "-"
+            },
+
+            {
+                label:"ফি",
+                value:r=>
+                    money(
+                        r.amount ??
+                        r.fee_amount ??
+                        0
+                    )
+            },
+
+            {
+                label:"পরিশোধ",
+                value:r=>
+                    money(
+                        r.paid_amount ??
+                        r.paid ??
+                        0
+                    )
+            },
+
+            {
+                label:"বকেয়া",
+                value:r=>
+                    money(
+                        r.due_amount ??
+                        r.due ??
+                        0
+                    )
+            },
+
+            {
+                label:"তারিখ",
+                value:r=>
+                    r.payment_date ||
+                    r.paid_date ||
+                    r.date ||
+                    "-"
+            },
+
+            {
+                label:"পদ্ধতি",
+                value:r=>
+                    r.payment_method ||
+                    r.method ||
+                    "-"
+            }
+
+        ]
+    );
+
+}
+
+
+/* =====================================================
+   ATTENDANCE
+===================================================== */
+
+async function loadAttendance(){
+
+    const response =
+        await db
+        .from("student_attendance")
+        .select("*")
+        .eq(
+            "student_id",
+            dbStudentId()
+        )
+        .order(
+            "id",
+            {ascending:false}
+        );
+
+
+    if(response.error){
+
+        document.getElementById(
+            "studentAttendance"
+        ).innerHTML =
+            `<div class="student-empty">
+                উপস্থিতির তথ্য এখনো পাওয়া যায়নি।
+            </div>`;
+
+        return;
+
+    }
+
+
+    const rows =
+        response.data || [];
+
+
+    let present=0;
+
+
+    rows.forEach(r=>{
+
+        const s =
+            String(
+                r.status ||
+                r.attendance_status ||
+                ""
+            )
+            .toLowerCase()
+            .trim();
+
+
+        if(
+            s==="present" ||
+            s==="p" ||
+            s==="উপস্থিত"
+        ){
+
+            present++;
+
+        }
+
+    });
+
+
+    const percentage =
+        rows.length
+        ?
+        Math.round(
+            present /
+            rows.length *
+            100
+        )
+        :
+        0;
+
+
+    document.getElementById(
+        "summaryAttendance"
+    ).textContent =
+        rows.length
+        ?
+        percentage+"%"
+        :
+        "-";
+
+
+    renderTable(
+        "studentAttendance",
+        rows,
+        [
+
+            {
+                label:"তারিখ",
+                value:r=>
+                    r.attendance_date ||
+                    r.date ||
+                    "-"
+            },
+
+            {
+                label:"স্ট্যাটাস",
+                value:r=>
+                    r.status ||
+                    r.attendance_status ||
+                    "-"
+            },
+
+            {
+                label:"মন্তব্য",
+                value:r=>
+                    r.remarks ||
+                    r.note ||
+                    "-"
+            }
+
+        ]
+    );
+
+}
+
+
+/* =====================================================
+   NAZERA
+===================================================== */
+
+async function loadNazera(){
+
+    const response =
+        await db
+        .from("nazera_progress")
+        .select("*")
+        .eq(
+            "student_id",
+            dbStudentId()
+        )
+        .order(
+            "id",
+            {ascending:false}
+        );
+
+
+    if(response.error){
+
+        document.getElementById(
+            "studentNazera"
+        ).innerHTML =
+            `<div class="student-empty">
+                নাজেরা অগ্রগতির তথ্য এখনো পাওয়া যায়নি।
+            </div>`;
+
+        return;
+
+    }
+
+
+    renderTable(
+        "studentNazera",
+        response.data || [],
+        [
+
+            {
+                label:"তারিখ",
+                value:r=>
+                    r.date ||
+                    r.progress_date ||
+                    "-"
+            },
+
+            {
+                label:"সূরা",
+                value:r=>
+                    r.surah ||
+                    r.surah_name ||
+                    "-"
+            },
+
+            {
+                label:"পারা",
+                value:r=>
+                    r.para ||
+                    r.juz ||
+                    "-"
+            },
+
+            {
+                label:"পাঠ / পৃষ্ঠা",
+                value:r=>
+                    r.lesson ||
+                    r.page ||
+                    "-"
+            },
+
+            {
+                label:"স্ট্যাটাস",
+                value:r=>
+                    r.status ||
+                    "-"
+            },
+
+            {
+                label:"মন্তব্য",
+                value:r=>
+                    r.remarks ||
+                    "-"
+            }
+
+        ]
+    );
+
+}
+
+
+/* =====================================================
+   HIFZ
+===================================================== */
+
+async function loadHifz(){
+
+    const response =
+        await db
+        .from("hifz_progress")
+        .select("*")
+        .eq(
+            "student_id",
+            dbStudentId()
+        )
+        .order(
+            "id",
+            {ascending:false}
+        );
+
+
+    if(response.error){
+
+        document.getElementById(
+            "studentHifz"
+        ).innerHTML =
+            `<div class="student-empty">
+                হিফজ অগ্রগতির তথ্য এখনো পাওয়া যায়নি।
+            </div>`;
+
+        return;
+
+    }
+
+
+    renderTable(
+        "studentHifz",
+        response.data || [],
+        [
+
+            {
+                label:"তারিখ",
+                value:r=>
+                    r.date ||
+                    r.progress_date ||
+                    "-"
+            },
+
+            {
+                label:"সূরা",
+                value:r=>
+                    r.surah ||
+                    r.surah_name ||
+                    "-"
+            },
+
+            {
+                label:"পারা",
+                value:r=>
+                    r.para ||
+                    r.juz ||
+                    "-"
+            },
+
+            {
+                label:"পাঠ / পৃষ্ঠা",
+                value:r=>
+                    r.lesson ||
+                    r.page ||
+                    "-"
+            },
+
+            {
+                label:"স্ট্যাটাস",
+                value:r=>
+                    r.status ||
+                    "-"
+            },
+
+            {
+                label:"মন্তব্য",
+                value:r=>
+                    r.remarks ||
+                    "-"
+            }
+
+        ]
+    );
+
+}
+
+
+/* =====================================================
+   QURAN
+===================================================== */
+
+async function loadQuran(){
+
+    const response =
+        await db
+        .from("quran_ampara_tracking")
+        .select("*")
+        .eq(
+            "student_id",
+            dbStudentId()
+        )
+        .order(
+            "id",
+            {ascending:false}
+        );
+
+
+    if(response.error){
+
+        document.getElementById(
+            "studentQuran"
+        ).innerHTML =
+            `<div class="student-empty">
+                কুরআন / আমপারা তথ্য এখনো পাওয়া যায়নি।
+            </div>`;
+
+        return;
+
+    }
+
+
+    renderTable(
+        "studentQuran",
+        response.data || [],
+        [
+
+            {
+                label:"তারিখ",
+                value:r=>
+                    r.date ||
+                    r.tracking_date ||
+                    "-"
+            },
+
+            {
+                label:"আমপারা / পারা",
+                value:r=>
+                    r.ampara ||
+                    r.para ||
+                    r.juz ||
+                    "-"
+            },
+
+            {
+                label:"সূরা",
+                value:r=>
+                    r.surah ||
+                    r.surah_name ||
+                    "-"
+            },
+
+            {
+                label:"অগ্রগতি",
+                value:r=>
+                    r.progress ||
+                    r.progress_percent ||
+                    "-"
+            },
+
+            {
+                label:"স্ট্যাটাস",
+                value:r=>
+                    r.status ||
+                    "-"
+            },
+
+            {
+                label:"মন্তব্য",
+                value:r=>
+                    r.remarks ||
+                    "-"
+            }
+
+        ]
+    );
+
+}
+
+
+/* =====================================================
+   DUA
+===================================================== */
+
+async function loadDua(){
+
+    const response =
+        await db
+        .from("dua_hadith_records")
+        .select("*")
+        .eq(
+            "student_id",
+            studentId()
+        )
+        .order(
+            "id",
+            {ascending:false}
+        );
+
+
+    if(response.error){
+
+        document.getElementById(
+            "studentDua"
+        ).innerHTML =
+            `<div class="student-empty">
+                দোয়া ও হাদিসের তথ্য এখনো পাওয়া যায়নি।
+            </div>`;
+
+        return;
+
+    }
+
+
+    renderTable(
+        "studentDua",
+        response.data || [],
+        [
+
+            {
+                label:"তারিখ",
+                value:r=>
+                    r.date ||
+                    r.record_date ||
+                    "-"
+            },
+
+            {
+                label:"ক্যাটাগরি",
+                value:r=>
+                    r.category ||
+                    "-"
+            },
+
+            {
+                label:"বিষয়",
+                value:r=>
+                    r.title ||
+                    r.name ||
+                    r.dua_name ||
+                    r.hadith_name ||
+                    "-"
+            },
+
+            {
+                label:"স্ট্যাটাস",
+                value:r=>
+                    r.status ||
+                    r.memorized ||
+                    "-"
+            },
+
+            {
+                label:"মন্তব্য",
+                value:r=>
+                    r.remarks ||
+                    "-"
+            }
+
+        ]
+    );
+
+}
+
+
+/* =====================================================
+   BEHAVIOR
+===================================================== */
+
+async function loadBehavior(){
+
+    const response =
+        await db
+        .from("behavior_discipline")
+        .select("*")
+        .eq(
+            "student_id",
+            studentId()
+        )
+        .order(
+            "id",
+            {ascending:false}
+        );
+
+
+    if(response.error){
+
+        document.getElementById(
+            "studentBehavior"
+        ).innerHTML =
+            `<div class="student-empty">
+                আচরণ ও শৃঙ্খলার তথ্য এখনো পাওয়া যায়নি।
+            </div>`;
+
+        return;
+
+    }
+
+
+    renderTable(
+        "studentBehavior",
+        response.data || [],
+        [
+
+            {
+                label:"তারিখ",
+                value:r=>
+                    r.date ||
+                    r.record_date ||
+                    "-"
+            },
+
+            {
+                label:"বিষয়",
+                value:r=>
+                    r.category ||
+                    r.behavior ||
+                    "-"
+            },
+
+            {
+                label:"রেটিং",
+                value:r=>
+                    r.rating ||
+                    "-"
+            },
+
+            {
+                label:"স্ট্যাটাস",
+                value:r=>
+                    r.status ||
+                    "-"
+            },
+
+            {
+                label:"মন্তব্য",
+                value:r=>
+                    r.remarks ||
+                    "-"
+            }
+
+        ]
+    );
+
+}
+
+
+/* =====================================================
+   NOTICES
+===================================================== */
+
+async function loadNotices(){
+
+    const response =
+        await db
+        .from("notices")
+        .select("*")
+        .order(
+            "created_at",
+            {ascending:false}
+        );
+
+
+    if(response.error){
+
+        document.getElementById(
+            "studentNotices"
+        ).innerHTML =
+            `<div class="student-empty">
+                কোনো নোটিশ পাওয়া যায়নি।
+            </div>`;
+
+        return;
+
+    }
+
+
+    renderTable(
+        "studentNotices",
+        response.data || [],
+        [
+
+            {
+                label:"নোটিশ",
+                value:r=>
+                    r.title ||
+                    r.notice_title ||
+                    r.name ||
+                    "-"
+            },
+
+            {
+                label:"তারিখ",
+                value:r=>
+                    r.date ||
+                    r.published_at ||
+                    r.created_at ||
+                    "-"
+            },
+
+            {
+                label:"বিবরণ",
+                value:r=>
+                    r.description ||
+                    r.content ||
+                    r.details ||
+                    "-"
+            }
+
+        ]
+    );
+
+}
+
+
+/* =====================================================
+   REPORTS
+===================================================== */
+
+async function loadReports(){
+
+    const response =
+        await db
+        .from("reports")
+        .select("*")
+        .eq(
+            "student_id",
+            String(studentId())
+        )
+        .order(
+            "id",
+            {ascending:false}
+        );
+
+
+    if(response.error){
+
+        document.getElementById(
+            "studentReports"
+        ).innerHTML =
+            `<div class="student-empty">
+                কোনো রিপোর্ট পাওয়া যায়নি।
+            </div>`;
+
+        return;
+
+    }
+
+
+    renderTable(
+        "studentReports",
+        response.data || [],
+        [
+
+            {
+                label:"রিপোর্ট",
+                value:r=>
+                    r.title ||
+                    r.report_name ||
+                    r.name ||
+                    "-"
+            },
+
+            {
+                label:"তারিখ",
+                value:r=>
+                    r.date ||
+                    r.created_at ||
+                    "-"
+            },
+
+            {
+                label:"স্ট্যাটাস",
+                value:r=>
+                    r.status ||
+                    "-"
+            },
+
+            {
+                label:"বিবরণ",
+                value:r=>
+                    r.description ||
+                    r.details ||
+                    "-"
+            }
+
+        ]
+    );
+
+}
+
+
+/* =====================================================
+   PROGRESS SUMMARY
+===================================================== */
+
+async function loadProgressSummary(){
+
+    const [
+        nazera,
+        hifz
+    ] = await Promise.all([
+
+        db
+        .from("nazera_progress")
+        .select("status")
+        .eq(
+            "student_id",
+            dbStudentId()
+        ),
+
+        db
+        .from("hifz_progress")
+        .select("status")
+        .eq(
+            "student_id",
+            dbStudentId()
+        )
+
+    ]);
+
+
+    const rows=[
+
+        ...(nazera.data || []),
+
+        ...(hifz.data || [])
+
+    ];
+
+
+    if(!rows.length){
+
+        document.getElementById(
+            "summaryProgress"
+        ).textContent="-";
+
+        return;
+
+    }
+
+
+    const completed =
+        rows.filter(r=>{
+
+            const s =
+                String(
+                    r.status || ""
+                )
+                .toLowerCase()
+                .trim();
+
+
+            return [
+
+                "completed",
+                "complete",
+                "done",
+                "finished",
+                "সম্পন্ন"
+
+            ].includes(s);
+
+        }).length;
+
+
+    document.getElementById(
+        "summaryProgress"
+    ).textContent =
+        Math.round(
+            completed /
+            rows.length *
+            100
+        )+"%";
+
+}
+
+
+/* =====================================================
+   LOAD ALL
+===================================================== */
+
+
+/* =====================================================
+   DAILY HOMEWORK (ক্লাস অনুযায়ী)
+===================================================== */
+
+async function loadHomework(){
+
+    const box = document.getElementById("studentHomework");
+
+    if(!box)
+        return;
+
+    const cid = currentStudent && currentStudent.class_id;
+
+    if(!cid){
+
+        box.innerHTML = `<div class="student-empty"><i class="fa-regular fa-folder-open"></i> ক্লাসের তথ্য পাওয়া যায়নি।</div>`;
+
+        return;
+    }
+
+    const r = await db
+        .from("daily_homework")
+        .select("*")
+        .eq("class_id", cid)
+        .order("hw_date",{ascending:false})
+        .order("id",{ascending:false})
+        .limit(60);
+
+    if(r.error){
+
+        box.innerHTML = `<div class="student-empty"><i class="fa-regular fa-folder-open"></i> বাড়ির কাজ পাওয়া যায়নি।</div>`;
+
+        return;
+    }
+
+    const rows = r.data || [];
+
+    const d = new Date();
+    const pad = n => String(n).padStart(2,"0");
+    const today = d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());
+    const bn = x => {
+        try{
+            return new Date(String(x).slice(0,10)+"T00:00:00")
+                .toLocaleDateString("bn-BD",{day:"numeric",month:"long",year:"numeric"});
+        }catch(e){ return x; }
+    };
+
+    const todayCount = rows.filter(x => String(x.hw_date).slice(0,10) === today).length;
+
+    const sum = document.getElementById("summaryHomework");
+
+    if(sum)
+        sum.textContent = todayCount
+            ? todayCount.toLocaleString("bn-BD")+" টি"
+            : "নেই";
+
+    if(!rows.length){
+
+        box.innerHTML = `<div class="student-empty"><i class="fa-regular fa-folder-open"></i> এখনো কোনো বাড়ির কাজ দেওয়া হয়নি।</div>`;
+
+        return;
+    }
+
+    let last = "";
+    let html = "";
+
+    rows.forEach(x=>{
+
+        const day = String(x.hw_date).slice(0,10);
+
+        if(day !== last){
+
+            last = day;
+
+            html += `<div class="hw-day">${day === today ? "আজ — " : ""}${esc(bn(day))}</div>`;
+        }
+
+        html += `
+            <div class="hw-card ${day === today ? "today" : ""}">
+                <div class="hw-top">
+                    ${day === today ? `<span class="hw-pill new">নতুন</span>` : ""}
+                    ${x.subject ? `<span class="hw-pill">${esc(x.subject)}</span>` : ""}
+                    ${x.due_date ? `<span class="hw-pill due">জমা: ${esc(bn(x.due_date))}</span>` : ""}
+                </div>
+                <div class="hw-text">${esc(x.details)}</div>
+                <div class="hw-by">শিক্ষক: ${esc(x.created_by || "-")}</div>
+            </div>
+        `;
+    });
+
+    box.innerHTML = html;
+}
+
+
+/* =====================================================
+   PORTAL SETTINGS (অ্যাডমিনের "অভিভাবক/শিক্ষার্থী তথ্য সেটিংস")
+===================================================== */
+async function applyPortalSettings(){
+    try{
+        const r = await db.from("app_settings").select("value").eq("key","student_portal").limit(1);
+        const v = r.data && r.data[0] && r.data[0].value;
+        if(!v) return;
+        const map = {show_results:"results",show_attendance:"attendance",show_fees:"fees",show_homework:"homework",show_notices:"notices"};
+        Object.keys(map).forEach(k=>{
+            if(v[k] === false){
+                document.querySelectorAll('[data-page="'+map[k]+'"]').forEach(e=>e.style.display="none");
+                const sec = document.getElementById(map[k]); if(sec) sec.style.display="none";
+            }
+        });
+        if(v.allow_login === false){
+            alert("অভিভাবক/শিক্ষার্থী লগইন সাময়িকভাবে বন্ধ আছে। মাদরাসার সাথে যোগাযোগ করুন।");
+            try{ sessionStorage.clear(); }catch(e){}
+            location.href = "students-login.html";
+        }
+    }catch(e){}
+}
+
+async function loadAll(){
+
+    if(!currentStudent)
+        return;
+
+
+    hideError();
+
+
+    await Promise.allSettled([
+
+        loadResults(),
+
+        loadSubjects(),
+
+        loadExams(),
+
+        loadAttendance(),
+
+        loadFees(),
+
+        loadNazera(),
+
+        loadHifz(),
+
+        loadQuran(),
+
+        loadDua(),
+
+        loadBehavior(),
+
+        loadNotices(),
+
+        loadHomework(),
+
+        applyPortalSettings(),
+
+        loadReports(),
+
+        loadProgressSummary()
+
+    ]);
+
+}
+
+
+/* =====================================================
+   NAVIGATION
+===================================================== */
+
+document
+.querySelectorAll(
+    ".nav-item[data-page]"
+)
+.forEach(item=>{
+
+    item.addEventListener(
+        "click",
+        function(){
+
+            const page =
+                this.dataset.page;
+
+
+            const target =
+                document.getElementById(
+                    page
+                );
+
+
+            if(target){
+
+                target.scrollIntoView({
+
+                    behavior:"smooth",
+
+                    block:"start"
+
+                });
+
+            }
+
+
+            document
+            .querySelectorAll(
+                ".nav-item[data-page]"
+            )
+            .forEach(x=>{
+
+                x.classList.remove(
+                    "active"
+                );
+
+            });
+
+
+            this.classList.add(
+                "active"
+            );
+
+
+            if(
+                window.innerWidth <= 800
+            ){
+
+                document
+                .getElementById(
+                    "sidebar"
+                )
+                .classList.remove(
+                    "open"
+                );
+
+
+                document
+                .getElementById(
+                    "overlay"
+                )
+                .classList.remove(
+                    "show"
+                );
+
+            }
+
+        }
+    );
+
+});
+
+
+/* =====================================================
+   MOBILE MENU
+===================================================== */
+
+document
+.getElementById("menuBtn")
+.addEventListener(
+    "click",
+    ()=>{
+
+        document
+        .getElementById("sidebar")
+        .classList.toggle("open");
+
+
+        document
+        .getElementById("overlay")
+        .classList.toggle("show");
+
+    }
+);
+
+
+document
+.getElementById("overlay")
+.addEventListener(
+    "click",
+    ()=>{
+
+        document
+        .getElementById("sidebar")
+        .classList.remove("open");
+
+
+        document
+        .getElementById("overlay")
+        .classList.remove("show");
+
+    }
+);
+
+
+/* =====================================================
+   REFRESH
+===================================================== */
+
+document
+.getElementById("refreshBtn")
+.addEventListener(
+    "click",
+    async function(){
+
+        const old =
+            this.innerHTML;
+
+
+        this.innerHTML =
+            `<i class="fa-solid fa-spinner fa-spin"></i>`;
+
+
+        await loadAll();
+
+
+        this.innerHTML=old;
+
+    }
+);
+
+
+/* =====================================================
+   HOME WEBSITE
+===================================================== */
+
+document
+.getElementById("homeBtn")
+.addEventListener(
+    "click",
+    ()=>{
+
+        location.href="index.html";
+
+    }
+);
+
+
+/* =====================================================
+   LOGOUT
+===================================================== */
+
+document
+.getElementById("logoutBtn")
+.addEventListener(
+    "click",
+    ()=>{
+
+        sessionStorage.removeItem(
+            "madrasa_student_login"
+        );
+
+        currentStudent=null;
+
+        location.href="index.html";
+
+    }
+);
+
+
+/* =====================================================
+   START
+===================================================== */
+
+async function start(){
+
+    try{
+
+        const verified =
+            await verifyStudent();
+
+
+        if(!verified)
+            return;
+
+
+        loadProfile();
+
+
+        await loadAll();
+
+
+    }catch(error){
+
+        console.error(
+            "Student Dashboard Error:",
+            error
+        );
+
+
+        showError(
+            error.message ||
+            "Dashboard load করতে সমস্যা হয়েছে।"
+        );
+
+    }
+
+}
+
+
+start();
+
+</script>
+
+</body>
+</html>

@@ -1294,7 +1294,7 @@ grid-template-columns:1fr
 🕐 <b id="clock">00:00:00</b>  
 </span>  </div>  <div class="top-links">  <a href="#notices">নোটিশ</a>
 <a href="#results">ফলাফল</a>
-<a href="#student-login">Student Login</a>
+<a href="students-login.html">Student Login</a>
 <a href="#admission">ভর্তি</a>
 <a href="#contact">যোগাযোগ</a>
 
@@ -1336,7 +1336,7 @@ onclick="toggleMenu()"
 শিক্ষার্থী  
 </a>  <a href="#results">  
 ফলাফল  
-</a>  <a href="#student-login">  
+</a>  <a href="students-login.html">  
 Student Login  
 </a>  <a href="#notices">  
 নোটিশ  
@@ -1368,7 +1368,7 @@ Student Login
 📚 একাডেমিক বিভাগ  
 </a>  <a href="#results" class="btn btn-glass">  
 📊 ফলাফল দেখুন  
-</a>  <a href="#student-login.html" class="btn btn-glass">  
+</a>  <a href="students-login.html" class="btn btn-glass">  
 👨‍🎓 Student Login  
 </a>  <a href="#admission" class="btn btn-glass">  
 🎓 ভর্তি আবেদন  
@@ -1412,7 +1412,7 @@ Student Login
 ফলাফল পোর্টাল  
 </h3>  <p>  
 রোল ও আইডি দিয়ে ফলাফল দেখুন  
-</p>  </a>  <a href="#student-login.html" class="portal-card">  <div class="portal-icon">  
+</p>  </a>  <a href="students-login.html" class="portal-card">  <div class="portal-icon">  
 👨‍🎓  
 </div>  <h3>  
 Student Login  
@@ -1560,7 +1560,7 @@ onerror="this.onerror=null;this.src='img/principal.png';"
 📌 গুরুত্বপূর্ণ লিংক  
 </h3>  <a href="#results">  
 ফলাফল →  
-</a>  <a href="#student-login">  
+</a>  <a href="students-login.html">  
 Student Login →  
 </a>  <a href="#admission">  
 ভর্তি →  
@@ -1603,57 +1603,8 @@ onclick="closeResult()"
 ×
 </button>
 
-<div id="resultContent"></div>  </div>  </div>  <!-- ==============================  
-     STUDENT LOGIN  
-============================== -->  <section class="section result-section" id="student-login">  <div class="container">  <div class="section-head reveal">  <small>  
-STUDENT PORTAL  
-</small>  <h2>  
-শিক্ষার্থী লগইন  
-</h2>  <p>  
-Admin Portal-এর মতো নিরাপদ পোর্টাল থেকে শিক্ষার্থীরা নিজের তথ্য দেখতে পারবে।  
-</p>  </div>  <div class="result-portal reveal">  <div>  <small style="color:#8bc7ff">  
-STUDENT LOGIN PORTAL  
-</small>  <h2>  
-👨‍🎓 Student Login  
-</h2>  <p>  
-Roll Number এবং Student ID দিয়ে লগইন করুন।  
-লগইন করার পর আপনার ফলাফল, ফি ও বকেয়া তথ্য দেখা যাবে।  
-</p>  <br>  <span>  
-🔒 নিরাপদ শিক্ষার্থী পোর্টাল  
-</span>  </div>  <div class="student-login-card">  <input
-id="studentLoginRoll"
-type="text"
-placeholder="রোল নম্বর"
-autocomplete="username"
-
-> 
-
-<input
-id="studentLoginId"
-type="text"
-placeholder="Student ID"
-autocomplete="current-password"
-
-> 
-
-<button onclick="studentLogin()">  
-🔐 Login  
-</button>  <div  
-class="student-login-message"  
-id="studentLoginMessage"  
-></div>  </div>  </div>  </div>  </section>  <!-- STUDENT DASHBOARD MODAL -->  <div  
-class="result-modal"  
-id="studentDashboardModal"  
->  <div class="result-box">  <button
-class="result-close"
-onclick="closeStudentDashboard()"
-
-> 
-
-×
-</button>
-
-<div id="studentDashboardContent"></div>  </div>  </div>  <!-- ==============================  
+<div id="resultContent"></div>  </div>  </div>
+</div>  </div>  <!-- ==============================  
      STUDENTS  
 ============================== -->  <section class="section" id="students">  <div class="container">  <div class="section-head reveal">  <small>  
 Student Services  
@@ -1902,7 +1853,7 @@ class="btn btn-gold"
 সেবা  
 </h3>  <a href="#results">  
 ফলাফল  
-</a>  <a href="#student-login">  
+</a>  <a href="students-login.html">  
 Student Login  
 </a>  <a href="#notices">  
 নোটিশ  
@@ -2504,8 +2455,25 @@ function showResult(results, student, subjectMap = {}, classLabel = "", meritMap
             <tbody>${rows}</tbody>
         </table>
         <div class="result-total">মোট নম্বর: ${total} &nbsp;&nbsp; | &nbsp;&nbsp; গড়: ${average}</div>
+        <div class="public-result-actions" style="display:flex;justify-content:flex-end;margin-top:14px;">
+            <button type="button" class="btn btn-gold" onclick="printPublicResult()">🖨️ ফলাফল প্রিন্ট / PDF</button>
+        </div>
     `;
     modal.classList.add("show");
+}
+
+function printPublicResult(){
+    const content = document.getElementById("resultContent");
+    if(!content || !content.innerHTML.trim()) return;
+    const printable = content.cloneNode(true);
+    printable.querySelectorAll(".public-result-actions").forEach(el=>el.remove());
+    const win = window.open("", "_blank", "width=900,height=700");
+    if(!win){ alert("প্রিন্ট করার জন্য Popup অনুমতি দিন।"); return; }
+    win.document.open();
+    win.document.write(`<!doctype html><html lang="bn"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>পরীক্ষার ফলাফল</title><style>
+      @page{size:A4;margin:15mm}*{box-sizing:border-box}body{font-family:'Bornomala',sans-serif;color:#142338;padding:10px}h2{text-align:center;font-size:26px;margin:0 0 16px}p{font-size:17px;line-height:1.8}.result-table{width:100%;border-collapse:collapse;margin-top:16px}.result-table th,.result-table td{border:1px solid #9aa9b8;padding:10px;text-align:center;font-size:16px}.result-table th{background:#eaf3fb}.result-total{margin-top:14px;padding:12px;background:#eaf3fb;font-weight:700;font-size:18px;text-align:center}button{display:none}
+      </style></head><body>${printable.innerHTML}<script>window.onload=()=>{setTimeout(()=>{window.print()},350)};<\/script></body></html>`);
+    win.document.close();
 }
 
 function closeResult(){  
