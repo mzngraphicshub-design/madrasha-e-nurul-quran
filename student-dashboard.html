@@ -3027,10 +3027,13 @@ async function verifyStudent(){
             ...student,
             id: student.id || login.id || null,
             student_id: student.student_id || studentIdValue,
-            phone: student.phone || savedPhone,
+            roll_number: student.roll_number ?? student.roll_no ?? student.roll ?? login.roll_number ?? login.roll_no ?? login.roll ?? "",
+            phone: student.phone || student.mobile || savedPhone,
+            mobile: student.mobile || student.phone || savedPhone,
             class_id: student.class_id || login.class_id || null,
-            session: student.session || login.session || "",
-            name: student.name || login.name || "",
+            class_name: student.class_name || student.class || login.class_name || login.class || "",
+            session: student.session || student.academic_session || login.session || "",
+            name: student.name || student.student_name || login.name || "",
             classes: null
         };
 
@@ -3044,6 +3047,7 @@ async function verifyStudent(){
                     .maybeSingle();
                 if(!classResult.error && classResult.data){
                     currentStudent.classes = classResult.data;
+                    if(!currentStudent.class_name) currentStudent.class_name = classResult.data.name || "";
                 }
             }catch(classError){
                 console.warn("Class name lookup skipped:", classError);
@@ -3057,7 +3061,9 @@ async function verifyStudent(){
             student_id: currentStudent.student_id,
             mobile: currentStudent.phone,
             name: currentStudent.name,
+            roll_number: currentStudent.roll_number || login.roll_number || "",
             class_id: currentStudent.class_id,
+            class_name: currentStudent.class_name || login.class_name || "",
             session: currentStudent.session,
             login_time: login.login_time || Date.now()
         };
@@ -3227,22 +3233,50 @@ function loadProfile(){
 
 /* Class merit: একই শ্রেণি + সেশন + পরীক্ষা অনুযায়ী মোট প্রাপ্ত নম্বর */
 async function mnqGetClassMerit(student, session, examKey, client){
-  if(!student || !student.class_id || !session || !examKey) return null;
-  const dbx=client || db;
-  const sr=await dbx.from("students").select("id,student_id,class_id").eq("class_id",student.class_id);
-  if(sr.error) throw sr.error;
-  const ids=[...new Set((sr.data||[]).flatMap(x=>[x.id,x.student_id]).filter(v=>v!==null&&v!==undefined&&String(v).trim()!=="").map(String))];
-  if(!ids.length) return null;
-  const rr=await dbx.from("results").select("student_id,marks,published,published_at").in("student_id",ids).eq("session",session).eq("exam_name",examKey).eq("published",true);
-  if(rr.error) throw rr.error;
-  const now=Date.now(), totals={};
-  (rr.data||[]).filter(r=>r.published===true && (!r.published_at || new Date(r.published_at).getTime()<=now)).forEach(r=>{const id=String(r.student_id); totals[id]=(totals[id]||0)+Number(r.marks||0);});
-  const ranked=Object.entries(totals).sort((a,b)=>b[1]-a[1]);
-  const mine=String(student.student_id);
-  if(!(mine in totals)) return null;
-  let rank=0,last=null;
-  for(let i=0;i<ranked.length;i++){ if(last===null || ranked[i][1]!==last) rank=i+1; if(ranked[i][0]===mine) return {rank,total:totals[mine],count:ranked.length}; last=ranked[i][1]; }
-  return null;
+    if(!student || !student.class_id || !session || !examKey) return null;
+    const dbx = client || db;
+    const sr = await dbx.from("students").select("id,student_id,class_id").eq("class_id", student.class_id);
+    if(sr.error) throw sr.error;
+
+    const aliasMap = {}, ids = [];
+    (sr.data || []).forEach(x => {
+        const canonical = String(x.student_id ?? x.id);
+        [x.id, x.student_id].forEach(v => {
+            if(v !== null && v !== undefined && String(v).trim() !== ""){
+                aliasMap[String(v)] = canonical;
+                ids.push(String(v));
+            }
+        });
+    });
+    const uniqueIds = [...new Set(ids)];
+    if(!uniqueIds.length) return null;
+
+    const rr = await dbx.from("results").select("student_id,marks,published,published_at")
+        .in("student_id", uniqueIds).eq("session", session).eq("exam_name", examKey).eq("published", true);
+    if(rr.error) throw rr.error;
+
+    const now = Date.now(), totals = {};
+    (rr.data || []).forEach(r => {
+        if(r.published !== true && r.published !== "true") return;
+        const at = r.published_at ? new Date(r.published_at).getTime() : 0;
+        if(at && (!Number.isFinite(at) || at > now)) return;
+        const canonical = aliasMap[String(r.student_id)];
+        if(canonical) totals[canonical] = (totals[canonical] || 0) + Number(r.marks || 0);
+    });
+
+    const mineCandidates = [student.student_id, student.id].filter(v => v !== null && v !== undefined)
+        .map(v => aliasMap[String(v)] || String(v));
+    const mine = mineCandidates.find(k => Object.prototype.hasOwnProperty.call(totals, k));
+    if(!mine) return null;
+
+    const ranked = Object.entries(totals).sort((a,b) => b[1] - a[1]);
+    let rank = 0, last = null;
+    for(let i=0; i<ranked.length; i++){
+        if(last === null || ranked[i][1] !== last) rank = i + 1;
+        if(ranked[i][0] === mine) return {rank, total: totals[mine], count: ranked.length};
+        last = ranked[i][1];
+    }
+    return null;
 }
 
 async function loadResults(){
@@ -3318,6 +3352,8 @@ async function loadResults(){
         rows,
         [
             { label:"পরীক্ষা", value:r => r.exam_name || r.exam || "-" },
+            { label:"শ্রেণি", value:r => className() || "-" },
+            { label:"রোল", value:r => rollNumber() || "-" },
             { label:"শ্রেণিতে মেধাস্থান", value:r => r.__meritPosition || "-" },
             { label:"বিষয়", value:r => r.subject_name || subjectMap[String(r.subject_id)] || r.subject || "-" },
             { label:"প্রাপ্ত নম্বর", value:r => r.marks ?? "-" },
@@ -3565,43 +3601,21 @@ async function loadSubjects(){
                CLASS ID
             ----------------------------------------- */
 
-            if(
-                cleanStudentClassId &&
-                cleanSubjectClassId
-            ){
-
-                return (
-                    cleanSubjectClassId ===
-                    cleanStudentClassId
-                );
-
+            // Subject class ID অথবা class name—যেকোনো একটির সাথে মিললেই দেখাবে।
+            if(cleanStudentClassId && cleanSubjectClassId &&
+               cleanSubjectClassId === cleanStudentClassId){
+                return true;
             }
 
-
-            /* -----------------------------------------
-               SECOND PRIORITY:
-               CLASS NAME
-            ----------------------------------------- */
-
-            if(
-                cleanStudentClassName &&
-                cleanSubjectClassName
-            ){
-
-                return (
-                    cleanSubjectClassName ===
-                    cleanStudentClassName
-                );
-
+            if(cleanStudentClassName && cleanSubjectClassName &&
+               cleanSubjectClassName === cleanStudentClassName){
+                return true;
             }
 
-
-            /*
-               IMPORTANT:
-
-               Subject-এর class information না থাকলে
-               সেটি দেখানো হবে না।
-            */
+            // Class নির্ধারিত নয় এমন common subject-ও দেখাবে।
+            if(!cleanSubjectClassId && !cleanSubjectClassName){
+                return true;
+            }
 
             return false;
 

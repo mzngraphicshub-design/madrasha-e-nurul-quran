@@ -5313,22 +5313,50 @@ async function searchPublishedResult(){
 
 /* Class merit: একই শ্রেণি + সেশন + পরীক্ষা অনুযায়ী মোট প্রাপ্ত নম্বর */
 async function mnqGetClassMerit(student, session, examKey, client){
-  if(!student || !student.class_id || !session || !examKey) return null;
-  const dbx=client || db;
-  const sr=await dbx.from("students").select("student_id,class_id").eq("class_id",student.class_id);
-  if(sr.error) throw sr.error;
-  const ids=(sr.data||[]).map(x=>String(x.student_id)).filter(Boolean);
-  if(!ids.length) return null;
-  const rr=await dbx.from("results").select("student_id,marks,published,published_at").in("student_id",ids).eq("session",session).eq("exam_name",examKey).eq("published",true);
-  if(rr.error) throw rr.error;
-  const now=Date.now(), totals={};
-  (rr.data||[]).filter(r=>r.published===true && (!r.published_at || new Date(r.published_at).getTime()<=now)).forEach(r=>{const id=String(r.student_id); totals[id]=(totals[id]||0)+Number(r.marks||0);});
-  const ranked=Object.entries(totals).sort((a,b)=>b[1]-a[1]);
-  const mine=String(student.student_id);
-  if(!(mine in totals)) return null;
-  let rank=0,last=null;
-  for(let i=0;i<ranked.length;i++){ if(last===null || ranked[i][1]!==last) rank=i+1; if(ranked[i][0]===mine) return {rank,total:totals[mine],count:ranked.length}; last=ranked[i][1]; }
-  return null;
+    if(!student || !student.class_id || !session || !examKey) return null;
+    const dbx = client || db;
+    const sr = await dbx.from("students").select("id,student_id,class_id").eq("class_id", student.class_id);
+    if(sr.error) throw sr.error;
+
+    const aliasMap = {}, ids = [];
+    (sr.data || []).forEach(x => {
+        const canonical = String(x.student_id ?? x.id);
+        [x.id, x.student_id].forEach(v => {
+            if(v !== null && v !== undefined && String(v).trim() !== ""){
+                aliasMap[String(v)] = canonical;
+                ids.push(String(v));
+            }
+        });
+    });
+    const uniqueIds = [...new Set(ids)];
+    if(!uniqueIds.length) return null;
+
+    const rr = await dbx.from("results").select("student_id,marks,published,published_at")
+        .in("student_id", uniqueIds).eq("session", session).eq("exam_name", examKey).eq("published", true);
+    if(rr.error) throw rr.error;
+
+    const now = Date.now(), totals = {};
+    (rr.data || []).forEach(r => {
+        if(r.published !== true && r.published !== "true") return;
+        const at = r.published_at ? new Date(r.published_at).getTime() : 0;
+        if(at && (!Number.isFinite(at) || at > now)) return;
+        const canonical = aliasMap[String(r.student_id)];
+        if(canonical) totals[canonical] = (totals[canonical] || 0) + Number(r.marks || 0);
+    });
+
+    const mineCandidates = [student.student_id, student.id].filter(v => v !== null && v !== undefined)
+        .map(v => aliasMap[String(v)] || String(v));
+    const mine = mineCandidates.find(k => Object.prototype.hasOwnProperty.call(totals, k));
+    if(!mine) return null;
+
+    const ranked = Object.entries(totals).sort((a,b) => b[1] - a[1]);
+    let rank = 0, last = null;
+    for(let i=0; i<ranked.length; i++){
+        if(last === null || ranked[i][1] !== last) rank = i + 1;
+        if(ranked[i][0] === mine) return {rank, total: totals[mine], count: ranked.length};
+        last = ranked[i][1];
+    }
+    return null;
 }
 
 /* =========================================================
@@ -5375,7 +5403,7 @@ async function buildResultSummary(rows,student){
         totalObtained += marks;
 
         subjectRows.push({
-            name: subject ? getSubjectName(subject) : "Subject",
+            name: subject ? getSubjectName(subject) : (row.subject_name || row.subject || "বিষয়"),
             full,pass,marks,isPass
         });
 
@@ -5409,6 +5437,8 @@ function renderSearchResult(result,session,examKey){
             <div class="search-summary">
                 <strong>${escapeHTML(t("badge_published"))}</strong> &nbsp;|&nbsp;
                 ${escapeHTML(student?.name || "Student")} &nbsp;|&nbsp;
+                শ্রেণি: <strong>${escapeHTML(getClassName(student?.class_id) || student?.class_name || "—")}</strong> &nbsp;|&nbsp;
+                রোল: <strong>${escapeHTML(student?.roll_number || student?.roll_no || student?.roll || "—")}</strong> &nbsp;|&nbsp;
                 ${escapeHTML(t("lbl_student_id"))}: <strong>${escapeHTML(student?.student_id || "")}</strong> &nbsp;|&nbsp;
                 ${escapeHTML(translateExamKeyForDisplay(examKey))}
             </div>

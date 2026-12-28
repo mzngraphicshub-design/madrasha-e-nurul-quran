@@ -2352,310 +2352,162 @@ loadNotices();
   
 async function checkResult(){
 
-    const rollInput = document.getElementById("roll").value.trim();
-    const studentIdInput = document.getElementById("studentId").value.trim();
+    const roll = document.getElementById("roll").value.trim();
+    const studentId = document.getElementById("studentId").value.trim();
     const msg = document.getElementById("resultMessage");
 
-    const normalize = value => String(value ?? "")
-        .trim()
-        .replace(/[০-৯]/g, d => "০১২৩৪৫৬৭৮৯".indexOf(d))
-        .replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d));
-
-    const roll = normalize(rollInput);
-    const studentId = normalize(studentIdInput);
-
-    if(!rollInput || !studentIdInput){
+    if(!roll || !studentId){
         msg.innerHTML = "<p style='color:#ffd447;margin-top:10px'>রোল নম্বর ও শিক্ষার্থী আইডি লিখুন।</p>";
         return;
     }
 
     msg.innerHTML = "<p style='color:#fff;margin-top:10px'>ফলাফল অনুসন্ধান করা হচ্ছে...</p>";
+    const clean = v => String(v ?? "").trim();
 
     try{
-        let student = null;
-        let lookupError = null;
-
-        /*
-          প্রথমে Student ID দিয়ে শিক্ষার্থী খোঁজা হয়।
-          অনেক পুরোনো/নতুন শিক্ষার্থীর roll_number ফাঁকা থাকতে পারে;
-          তাই Roll column ফাঁকা থাকলে শুধু তার কারণে শিক্ষার্থীকে বাদ দেওয়া হবে না।
-        */
-        try{
-            const byStudentId = await supabaseClient
-                .from("students")
-                .select("*")
-                .eq("student_id", studentIdInput)
-                .maybeSingle();
-
-            if(byStudentId.error) lookupError = byStudentId.error;
-            else student = byStudentId.data;
-        }catch(e){
-            lookupError = e;
+        let student = null, lookupError = null;
+        for(const rollColumn of ["roll_number","roll_no","roll"]){
+            const response = await supabaseClient.from("students").select("*")
+                .eq(rollColumn, roll).eq("student_id", studentId).maybeSingle();
+            if(!response.error && response.data){ student = response.data; break; }
+            if(response.error) lookupError = response.error;
         }
-
-        /*
-          Student ID lookup না মিললে বিভিন্ন প্রচলিত Roll column দিয়ে চেষ্টা।
-        */
         if(!student){
-            const rollColumns = ["roll_number","roll_no","roll"];
-            for(const rollColumn of rollColumns){
-                try{
-                    const response = await supabaseClient
-                        .from("students")
-                        .select("*")
-                        .eq(rollColumn, rollInput)
-                        .eq("student_id", studentIdInput)
-                        .maybeSingle();
-
-                    if(!response.error && response.data){
-                        student = response.data;
-                        break;
-                    }
-                    if(response.error) lookupError = response.error;
-                }catch(e){
-                    lookupError = e;
-                }
-            }
-        }
-
-        if(!student){
-            console.warn("Student lookup failed:", lookupError);
-            msg.innerHTML = "<p style='color:#ffd447;margin-top:10px'>এই Student ID পাওয়া যায়নি। Student ID ঠিক আছে কি না পরীক্ষা করুন।</p>";
+            if(lookupError) console.warn("Student lookup:", lookupError);
+            msg.innerHTML = "<p style='color:#ffd447;margin-top:10px'>এই রোল নম্বর ও আইডির শিক্ষার্থী পাওয়া যায়নি।</p>";
             return;
         }
 
-        const storedRollValue =
-            student.roll_number ??
-            student.roll_no ??
-            student.roll ??
-            student.previous_roll ??
-            "";
-
-        /*
-          Database-এ Roll Number থাকলে মিলিয়ে দেখা হবে।
-          কিন্তু Roll Number ফাঁকা থাকলে Student ID দিয়ে অনুসন্ধান চালু থাকবে।
-        */
-        if(String(storedRollValue).trim() !== "" && normalize(storedRollValue) !== roll){
-            msg.innerHTML = "<p style='color:#ffd447;margin-top:10px'>Roll Number মিলছে না। শিক্ষার্থীর সঠিক Roll Number দিন।</p>";
-            return;
-        }
-
-        const studentKeys = [...new Set([
-            student.student_id,
-            student.id
-        ].filter(v => v !== null && v !== undefined && String(v).trim() !== "")
-         .map(v => String(v).trim()))];
-
+        const studentKeys = [...new Set([student.id, student.student_id]
+            .filter(v => v !== null && v !== undefined && clean(v) !== "").map(clean))];
         if(!studentKeys.length){
-            msg.innerHTML = "<p style='color:#ffd447;margin-top:10px'>শিক্ষার্থীর রেকর্ডে Student ID পাওয়া যায়নি।</p>";
+            msg.innerHTML = "<p style='color:#ffd447;margin-top:10px'>শিক্ষার্থীর Database ID পাওয়া যায়নি।</p>";
             return;
         }
 
-        const resultResponse = await supabaseClient
-            .from("results")
-            .select("*")
-            .in("student_id", studentKeys);
-
+        const resultResponse = await supabaseClient.from("results").select("*")
+            .in("student_id", studentKeys).order("id", {ascending:true});
         if(resultResponse.error) throw resultResponse.error;
 
         const now = Date.now();
-        const data = (resultResponse.data || [])
-            .filter(r => {
-                const published = r.published === true ||
-                    r.published === "true" ||
-                    r.published === 1 ||
-                    r.published === "1";
-                const publishTime = r.published_at
-                    ? new Date(r.published_at).getTime()
-                    : 0;
-                return published &&
-                    (!publishTime || (Number.isFinite(publishTime) && publishTime <= now));
-            })
-            .sort((a,b) => {
-                const aa = new Date(a.created_at || a.updated_at || 0).getTime();
-                const bb = new Date(b.created_at || b.updated_at || 0).getTime();
-                return bb - aa;
-            });
-
+        const data = (resultResponse.data || []).filter(r => {
+            const published = r.published === true || r.published === "true";
+            const publishTime = r.published_at ? new Date(r.published_at).getTime() : 0;
+            return published && (!publishTime || (Number.isFinite(publishTime) && publishTime <= now));
+        });
         if(!data.length){
-            msg.innerHTML = "<p style='color:#ffd447;margin-top:10px'>শিক্ষার্থী পাওয়া গেছে, কিন্তু তার কোনো প্রকাশিত ফলাফল পাওয়া যায়নি। Result Management থেকে ফলাফলটি Publish করা হয়েছে কি না পরীক্ষা করুন।</p>";
+            msg.innerHTML = "<p style='color:#ffd447;margin-top:10px'>এই শিক্ষার্থীর কোনো প্রকাশিত ফলাফল পাওয়া যায়নি। Draft ফলাফল হলে Admin থেকে Publish করতে হবে।</p>";
             return;
         }
 
-        showResult(data);
+        const subjectIds = [...new Set(data.map(r => r.subject_id).filter(v => v !== null && v !== undefined && clean(v) !== ""))];
+        const subjectMap = {};
+        if(subjectIds.length){
+            const sj = await supabaseClient.from("subjects").select("*").in("id", subjectIds);
+            if(!sj.error) (sj.data || []).forEach(x => subjectMap[clean(x.id)] = x.subject_name || x.name || x.title || x.subject || "");
+            else console.warn("Subject lookup:", sj.error);
+        }
 
+        let classLabel = student.class_name || student.class || student.class_title || "";
+        if(!classLabel && student.class_id !== null && student.class_id !== undefined){
+            const cr = await supabaseClient.from("classes").select("name").eq("id", student.class_id).maybeSingle();
+            if(!cr.error && cr.data) classLabel = cr.data.name || "";
+        }
+
+        const meritMap = {};
+        if(student.class_id !== null && student.class_id !== undefined){
+            const classmates = await supabaseClient.from("students").select("id,student_id").eq("class_id", student.class_id);
+            if(!classmates.error && classmates.data?.length){
+                const aliasToStudent = {}, allKeys = [];
+                classmates.data.forEach(st => {
+                    const canonical = clean(st.student_id || st.id);
+                    [st.id, st.student_id].forEach(k => {
+                        if(k !== null && k !== undefined && clean(k)){
+                            aliasToStudent[clean(k)] = canonical;
+                            allKeys.push(clean(k));
+                        }
+                    });
+                });
+                const uniqueKeys = [...new Set(allKeys)];
+                const combos = [...new Set(data.map(r => clean(r.session)+"||"+clean(r.exam_name || r.exam)))];
+                for(const combo of combos){
+                    const split = combo.indexOf("||");
+                    const session = combo.slice(0, split), exam = combo.slice(split+2);
+                    const classResults = await supabaseClient.from("results")
+                        .select("student_id,marks,published,published_at")
+                        .in("student_id", uniqueKeys).eq("session", session)
+                        .eq("exam_name", exam).eq("published", true);
+                    if(classResults.error) continue;
+                    const totals = {};
+                    (classResults.data || []).forEach(r => {
+                        const at = r.published_at ? new Date(r.published_at).getTime() : 0;
+                        if(at && (!Number.isFinite(at) || at > now)) return;
+                        const canonical = aliasToStudent[clean(r.student_id)];
+                        if(canonical) totals[canonical] = (totals[canonical] || 0) + Number(r.marks || 0);
+                    });
+                    const ranked = Object.entries(totals).sort((a,b)=>b[1]-a[1]);
+                    let last = null, rank = 0;
+                    ranked.forEach((entry,i)=>{
+                        if(last === null || entry[1] !== last) rank = i+1;
+                        meritMap[combo+"||"+entry[0]] = rank+" / "+ranked.length;
+                        last = entry[1];
+                    });
+                }
+            }
+        }
+        showResult(data, student, subjectMap, classLabel, meritMap);
     }catch(error){
         console.error("Result Search Error:", error);
-        msg.innerHTML = "<p style='color:#ffd447;margin-top:10px'>ফলাফল খুঁজতে সমস্যা হয়েছে: " +
-            escapeHTML(error.message || "আবার চেষ্টা করুন") + "</p>";
+        msg.innerHTML = "<p style='color:#ffd447;margin-top:10px'>ফলাফল খুঁজতে সমস্যা হয়েছে: "+escapeHTML(error.message || "আবার চেষ্টা করুন")+"</p>";
     }
 }
 
-function showResult(results){  
-  
-const modal =  
-document.getElementById(  
-"resultModal"  
-);  
-  
-const content =  
-document.getElementById(  
-"resultContent"  
-);  
-  
-  
-let total = 0;  
-  
-let count = 0;  
-  
-let rows = "";  
-  
-  
-results.forEach(  
-(r,index)=>{  
-  
-const subject =  
-r.subject_name ||  
-r.subject ||  
-r.subjectName ||  
-"বিষয়";  
-  
-  
-const marks =  
-r.marks ??  
-r.mark ??  
-r.total_marks ??  
-r.score ??  
-"";  
-  
-  
-const numeric =  
-Number(marks);  
-  
-  
-if(!isNaN(numeric)){  
-  
-total += numeric;  
-  
-count++;  
-  
-}  
-  
-  
-rows += `  
-  
-<tr>  
-  
-<td>  
-${index+1}  
-</td>  
-  
-<td>  
-${escapeHTML(subject)}  
-</td>  
-  
-<td>  
-${escapeHTML(marks)}  
-</td>  
-  
-</tr>  
-  
-`;  
-  
-}  
-);  
-  
-  
-const average =  
-count  
-?  
-(total/count).toFixed(2)  
-:  
-"০";  
-  
-  
-content.innerHTML = `  
-  
-<h2>  
-📊 পরীক্ষার ফলাফল  
-</h2>  
-  
-  
-<p style="color:#718399">  
-  
-রোল:  
-  
-<strong>  
-${escapeHTML(  
-document.getElementById("roll").value  
-)}  
-</strong>  
-  
-&nbsp; | &nbsp;  
-  
-আইডি:  
-  
-<strong>  
-${escapeHTML(  
-document.getElementById("studentId").value  
-)}  
-</strong>  
-  
-</p>  
-  
-  
-<table class="result-table">  
-  
-<thead>  
-  
-<tr>  
-  
-<th>  
-ক্রম  
-</th>  
-  
-<th>  
-বিষয়  
-</th>  
-  
-<th>  
-নম্বর  
-</th>  
-  
-</tr>  
-  
-</thead>  
-  
-  
-<tbody>  
-  
-${rows}  
-  
-</tbody>  
-  
-</table>  
-  
-  
-<div class="result-total">  
-  
-মোট নম্বর:  
-${total}  
-  
-&nbsp;&nbsp; | &nbsp;&nbsp;  
-  
-গড়:  
-${average}  
-  
-</div>  
-  
-`;  
-  
-  
-modal.classList.add("show");  
-  
-}  
-  
-  
+function showResult(results, student, subjectMap = {}, classLabel = "", meritMap = {}){
+
+    const modal = document.getElementById("resultModal");
+    const content = document.getElementById("resultContent");
+    const clean = v => String(v ?? "").trim();
+    let total = 0, count = 0, rows = "";
+
+    results.forEach((r,index)=>{
+        const subject = r.subject_name || subjectMap[clean(r.subject_id)] ||
+            r.subject || r.subjectName || "বিষয়";
+        const marks = r.marks ?? r.mark ?? r.total_marks ?? r.score ?? "";
+        const numeric = Number(marks);
+        if(marks !== "" && Number.isFinite(numeric)){ total += numeric; count++; }
+        rows += `<tr><td>${index+1}</td><td>${escapeHTML(subject)}</td><td>${escapeHTML(marks)}</td></tr>`;
+    });
+
+    const average = count ? (total/count).toFixed(2) : "০";
+    const first = results[0] || {};
+    const combo = clean(first.session)+"||"+clean(first.exam_name || first.exam);
+    const canonical = clean(student.student_id || student.id);
+    const merit = meritMap[combo+"||"+canonical] || "—";
+    const exams = [...new Set(results.map(r => r.exam_name || r.exam).filter(Boolean))];
+    const sessions = [...new Set(results.map(r => r.session).filter(Boolean))];
+
+    content.innerHTML = `
+        <h2>📊 পরীক্ষার ফলাফল</h2>
+        <p style="color:#718399;line-height:1.8">
+            শিক্ষার্থী: <strong>${escapeHTML(student.name || student.student_name || "—")}</strong><br>
+            শ্রেণি: <strong>${escapeHTML(classLabel || "—")}</strong><br>
+            রোল: <strong>${escapeHTML(student.roll_number ?? student.roll_no ?? student.roll ?? document.getElementById("roll").value)}</strong>
+            &nbsp; | &nbsp; আইডি: <strong>${escapeHTML(student.student_id || document.getElementById("studentId").value)}</strong><br>
+            পরীক্ষা: <strong>${escapeHTML(exams.join(", ") || "—")}</strong>
+            &nbsp; | &nbsp; সেশন: <strong>${escapeHTML(sessions.join(", ") || "—")}</strong>
+        </p>
+        <div style="margin:10px 0;padding:10px 12px;border-radius:8px;background:#fff7d6;color:#735400;font-weight:700;text-align:center">
+            🏆 শ্রেণিতে মেধাস্থান: ${escapeHTML(merit)}
+        </div>
+        <table class="result-table">
+            <thead><tr><th>ক্রম</th><th>বিষয়</th><th>নম্বর</th></tr></thead>
+            <tbody>${rows}</tbody>
+        </table>
+        <div class="result-total">মোট নম্বর: ${total} &nbsp;&nbsp; | &nbsp;&nbsp; গড়: ${average}</div>
+    `;
+    modal.classList.add("show");
+}
+
 function closeResult(){  
   
 document  
