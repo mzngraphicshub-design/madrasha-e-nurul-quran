@@ -1308,9 +1308,7 @@ alt="মাদরাসায়ে নূরুল কুরআন"
 
 <div class="brand-text">  <h1>মাদরাসায়ে নূরুল কুরআন</h1>  <small>  
 MADRASHA-E NURUL QURAN  
-</small>  </div>  </a>  <div class="header-right">  <a href="admin.html" class="portal-btn">  
-🔐 অ্যাডমিন পোর্টাল  
-</a>  </div>  <button
+</small>  </div>  </a>  <div class="header-right">  <a href="javascript:void(0)" class="portal-btn" onclick="openLogin()">🔐 লগইন</a>  </div>  <button
 class="menu"
 onclick="toggleMenu()"
 
@@ -1343,7 +1341,7 @@ onclick="toggleMenu()"
 ভর্তি  
 </a>  <a href="#contact">  
 যোগাযোগ  
-</a>  </div>  </div>  </nav>  <!-- ==============================  
+</a> <a href="javascript:void(0)" onclick="openLogin()">🔐 Login</a>  </div>  </div>  </nav>  <!-- ==============================  
      TICKER  
 ============================== -->  <div class="ticker">  <div class="ticker-label">  
 📢 গুরুত্বপূর্ণ নোটিশ  
@@ -1892,7 +1890,18 @@ onclick="window.scrollTo({top:0,behavior:'smooth'})"
 
 <!-- ==============================  
      SUPABASE  
-============================== -->  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>  <script>  
+============================== -->  <div class="result-modal" id="loginModal" onclick="if(event.target===this)closeLogin()">
+<div class="result-box" style="width:min(380px,100%);text-align:center">
+<button class="result-close" onclick="closeLogin()">×</button>
+<h2>লগইন করুন</h2>
+<a href="admin.html" class="portal-btn" style="display:block;margin-top:12px">🔐 Admin Login</a>
+<a href="javascript:void(0)" class="portal-btn" style="display:block;margin-top:12px" onclick="document.getElementById('teacherNote').textContent='Teacher Login শীঘ্রই চালু হবে।'">👨‍🏫 Teacher Login</a>
+<a href="students-login.html" class="portal-btn" style="display:block;margin-top:12px">👨‍🎓 Student Login</a>
+<p id="teacherNote" style="margin-top:12px"></p>
+</div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>  <script>  
   
 /* ==============================  
    SUPABASE CONFIG  
@@ -3540,6 +3549,15 @@ sessionStorage.removeItem("madrasa_student_login");
 localStorage.removeItem("madrasa_student_login");
 });
 });
+
+
+function openLogin(){
+document.getElementById("nav").classList.remove("open");
+document.getElementById("loginModal").classList.add("show");
+}
+function closeLogin(){
+document.getElementById("loginModal").classList.remove("show");
+}
 
 </script>  </body>  
 </html>  
