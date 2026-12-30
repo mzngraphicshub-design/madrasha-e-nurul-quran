@@ -3029,7 +3029,7 @@ async function verifyStudent(){
             student_id: student.student_id || studentIdValue,
             roll_number: student.roll_number ?? student.roll_no ?? student.roll ?? login.roll_number ?? login.roll_no ?? login.roll ?? "",
             phone: student.phone || student.mobile || savedPhone,
-            mobile: student.mobile || student.phone || savedPhone,
+            mobile: savedPhone,
             class_id: student.class_id || login.class_id || null,
             class_name: student.class_name || student.class || login.class_name || login.class || "",
             session: student.session || student.academic_session || login.session || "",
@@ -3059,7 +3059,7 @@ async function verifyStudent(){
             ...login,
             id: currentStudent.id,
             student_id: currentStudent.student_id,
-            mobile: currentStudent.phone,
+            mobile: savedPhone,
             name: currentStudent.name,
             roll_number: currentStudent.roll_number || login.roll_number || "",
             class_id: currentStudent.class_id,
@@ -4942,7 +4942,7 @@ async function applyPortalSettings(){
         if(v.allow_login === false){
             alert("অভিভাবক/শিক্ষার্থী লগইন সাময়িকভাবে বন্ধ আছে। মাদরাসার সাথে যোগাযোগ করুন।");
             try{ sessionStorage.clear(); }catch(e){}
-            location.href = "students-login.html";
+            localStorage.removeItem("madrasa_student_login"); location.href = "login.html?role=student";
         }
     }catch(e){}
 }
