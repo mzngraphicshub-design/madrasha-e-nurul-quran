@@ -457,18 +457,14 @@ async function openStudentDashboard(){
 
 
         const result =
-            await db
-              .from("students")
-              .select("*")
-              .eq(
-                  "student_id",
-                  loginData.student_id
-              )
-              .maybeSingle();
+            await db.rpc("verify_student_login", {
+                p_student_id: String(loginData.student_id).trim(),
+                p_phone: String(loginData.mobile || loginData.phone || "").trim()
+              });
 
 
         student =
-            result.data;
+            Array.isArray(result.data) ? result.data[0] : result.data;
 
         error =
             result.error;
@@ -568,8 +564,7 @@ async function openStudentDashboard(){
             */
 
             if(
-                dbMobile &&
-                dbMobile !== savedMobile
+                false /* RPC ইতিমধ্যে ফোন যাচাই করেছে */
             ){
 
                 sessionStorage.removeItem(
