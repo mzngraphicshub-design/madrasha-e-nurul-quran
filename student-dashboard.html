@@ -5228,5 +5228,81 @@ start();
 
 </script>
 
+<script>
+/* আজকের খবর, ৩০ পারার মিহরাব ও নোটিফিকেশন বাটন */
+(() => {
+const VAPID_PUBLIC_KEY = "এখানে-VAPID-PUBLIC-KEY-বসান";
+const bn = n => Number(n).toLocaleString("bn-BD");
+const css = `.mnq .sky{margin:-18px -18px 14px;padding:22px 18px;border-radius:18px 18px 80px 0;position:relative}
+.mnq .sky b{position:absolute;right:26px;top:18px;width:34px;height:34px;border-radius:50%}
+.mnq .sky small{display:block;padding-right:56px}
+.mnq .beads{display:flex;flex-wrap:wrap;gap:5px;margin:8px 0}
+.mnq .beads span{width:26px;height:26px;border-radius:50%;border:1px solid #ffffff66;display:grid;place-items:center;font-size:.72rem}
+.mnq .beads .present{background:#d9b45a;color:#14261f}.mnq .beads .absent{background:#b3362c}.mnq .beads .late{background:#c46a12}.mnq .beads .leave{background:#2f6f9f}
+.mnq{background:#0f4c3a;color:#fff;border-radius:18px;padding:18px;margin-bottom:18px}
+.mnq h2{margin:0 0 4px;font-size:1.25rem;color:#fff}.mnq p{margin:0 0 14px}
+.mnq ol{list-style:none;padding:0;margin:0 0 14px;display:grid;grid-template-columns:repeat(auto-fill,minmax(34px,1fr));gap:6px}
+.mnq li{height:44px;border:1px solid #d9b45a;border-radius:50% 50% 4px 4px/45% 45% 4px 4px;display:grid;place-items:end center;padding-bottom:6px}
+.mnq li.on{background:#d9b45a;color:#14261f}.mnq li.now{background:#fff;color:#0f4c3a;font-weight:700}
+.mnq button{background:#fff;color:#0f4c3a;border:0;border-radius:8px;padding:10px 16px;font:inherit;cursor:pointer}`;
+
+async function subscribe(btn) {
+  try {
+    if (!("PushManager" in window)) throw Error("iPhone হলে আগে Share থেকে Add to Home Screen করুন।");
+    if (await Notification.requestPermission() !== "granted") throw Error("ব্রাউজার সেটিংস থেকে নোটিফিকেশন Allow করুন।");
+    await navigator.serviceWorker.register("sw.js");
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: VAPID_PUBLIC_KEY });
+    const l = JSON.parse(localStorage.getItem("madrasa_student_login") || "{}");
+    const r = await db.rpc("save_push_subscription", { p_student_id: String(l.student_id), p_phone: String(l.mobile || l.phone), p_sub: sub.toJSON() });
+    if (r.error || !r.data) throw Error("সংরক্ষণ হয়নি, আবার Login করে চেষ্টা করুন।");
+    btn.textContent = "এই মোবাইলে নোটিফিকেশন চালু আছে";
+  } catch (e) { alert(e.message); }
+}
+
+async function show() {
+  const day = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Dhaka" });
+  const [a, h] = await Promise.all([
+    db.from("student_attendance").select("*").eq("student_id", dbStudentId()).lte("attendance_date", day).order("attendance_date", { ascending: false }).limit(90),
+    db.from("hifz_progress").select("*").eq("student_id", dbStudentId()).order("id", { ascending: false })
+  ]);
+  const marks = new Map((a.data || []).map(r => [String(r.attendance_date).slice(0, 10), String(r.status || "").toLowerCase()]));
+  const today = a.error ? "আজকের হাজিরা এখন দেখা যাচ্ছে না" : ({ present: "আজ আপনি উপস্থিত", absent: "আজ আপনি অনুপস্থিত", late: "আজ দেরিতে উপস্থিত", leave: "আজ আপনি ছুটিতে" }[marks.get(day)] || "আজকের হাজিরা এখনো নেওয়া হয়নি");
+  let streak = 0;
+  for (const v of marks.values()) { if (v !== "present" && v !== "late") break; streak++; }
+  const beads = Array.from({ length: Number(day.slice(8)) }, (_, i) => {
+    const v = marks.get(day.slice(0, 8) + String(i + 1).padStart(2, "0"));
+    return `<span class="${["present", "absent", "late", "leave"].includes(v) ? v : ""}">${bn(i + 1)}</span>`;
+  }).join("");
+  const hour = Number(new Date().toLocaleString("en-US", { timeZone: "Asia/Dhaka", hour: "2-digit", hourCycle: "h23" }));
+  const [time, sky, orb] = hour >= 4 && hour < 11 ? ["সকাল", "#1d4e7a,#c9785d", "#ffe3a3"]
+    : hour >= 11 && hour < 16 ? ["দুপুর", "#0b6fae,#2597b8", "#ffd23f"]
+    : hour >= 16 && hour < 19 ? ["বিকেল", "#5b3b72,#c2603f", "#ffb04a"]
+    : ["রাত", "#0a1633,#243a6b", "#f3f0dc"];
+  const paras = (h.data || []).map(r => parseInt(String(r.para || r.juz || "").replace(/[০-৯]/g, d => "০১২৩৪৫৬৭৮৯".indexOf(d)), 10)).filter(n => n >= 1 && n <= 30);
+  const done = new Set(paras);
+  const box = document.createElement("section");
+  box.className = "mnq";
+  box.innerHTML = `<div class="sky" style="background:linear-gradient(160deg,${sky})"><b style="background:${orb}"></b><small></small><h2>${today}</h2></div>` +
+    (a.error ? "" : `<p style="margin:0">এই মাসের হাজিরার তাসবিহ${streak > 1 ? `, টানা ${bn(streak)} দিন উপস্থিত` : ""}</p><div class="beads">${beads}</div><p><small>সোনালি: উপস্থিত, লাল: অনুপস্থিত, কমলা: দেরি, নীল: ছুটি</small></p>`) + `<p>হিফজের যাত্রা: ৩০ পারার মধ্যে ${bn(done.size)}টির রেকর্ড আছে</p><ol>` +
+    Array.from({ length: 30 }, (_, i) => `<li class="${i + 1 === paras[0] ? "now" : done.has(i + 1) ? "on" : ""}">${bn(i + 1)}</li>`).join("") +
+    `</ol><button type="button">মোবাইলে নোটিফিকেশন চালু করুন</button>`;
+  let l = {};
+  try { l = JSON.parse(localStorage.getItem("madrasa_student_login") || "{}"); } catch (e) {}
+  box.querySelector("small").textContent = `আসসালামু আলাইকুম ${l.name || l.student_name || ""}, শুভ ${time === "রাত" ? "রজনী" : time}`;
+  box.querySelector("button").onclick = e => subscribe(e.target);
+  document.head.insertAdjacentHTML("beforeend", `<style>${css}</style><link rel="manifest" href="manifest.webmanifest">`);
+  document.querySelector(".content").prepend(box);
+}
+
+let tries = 0;
+const wait = setInterval(() => {
+  let ready = false;
+  try { ready = !!dbStudentId(); } catch (e) {}
+  if (ready) { clearInterval(wait); show(); }
+  else if (++tries > 40) clearInterval(wait);
+}, 500);
+})();
+</script>
 </body>
 </html>

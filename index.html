@@ -3487,6 +3487,50 @@ document
 }  
 );
 
-</script>  <script src="assistant.js"></script>
+</script>  <script>
+/* ওয়েবসাইটের কল সেন্টার সহকারী */
+(() => {
+const URL_ = "https://qavublwhqiqsgpcmfyft.supabase.co/functions/v1/assistant";
+document.body.insertAdjacentHTML("beforeend", `<style>
+#aiB,#aiP{position:fixed;right:16px;z-index:99999}#aiB{bottom:16px;width:62px;height:62px;border-radius:50%;border:0;background:#0f4c3a;color:#fff;cursor:pointer}
+#aiB::before,#aiB::after{content:"";position:absolute;inset:0;border-radius:50%;border:2px solid #0f4c3a;animation:aiR 2s infinite}#aiB::after{animation-delay:1s}
+@keyframes aiR{to{transform:scale(1.6);opacity:0}}@media(prefers-reduced-motion:reduce){#aiB::before,#aiB::after{animation:none}}
+#aiP{bottom:90px;width:min(340px,calc(100vw - 32px));height:min(440px,70vh);background:#fff;color:#14261f;border-radius:16px;box-shadow:0 8px 30px #0005;display:flex;flex-direction:column;padding:10px;box-sizing:border-box}#aiP[hidden]{display:none}
+#aiL{flex:1;overflow:auto}#aiL p{margin:6px 0;padding:8px 12px;border-radius:12px;background:#eef5f2;white-space:pre-wrap}#aiL p.me{background:#f7edd3}
+#aiF{display:flex;gap:6px}#aiF input{flex:1;min-width:0;padding:10px}#aiF button{border:0;border-radius:8px;background:#0f4c3a;color:#fff;padding:0 12px}</style>
+<button id="aiB" aria-label="সহকারীর সাথে কথা বলুন"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 14v-3a8 8 0 0116 0v3M20 17c0 3-3 4-7 4"/><path d="M3 12h3v6H3zM18 12h3v6h-3z"/></svg></button>
+<div id="aiP" hidden><div id="aiL" aria-live="polite"><p>আসসালামু আলাইকুম জনাব/জনাবা, মাদরাসায়ে নূরুল কুরআন সম্পর্কে কি কি জানাতে পারি আপনি আমাকে জিজ্ঞেস করুন, আমি আপনার সঠিক উত্তর দেওয়া এবং সহযোগিতা করার চেষ্টা করবো ইনশাআল্লাহ।  আমার সাথে কানেক্টেড থাকুন বা অফিস নাম্বারে বার্তা পাঠাতে পারবেন৷</p></div>
+<form id="aiF"><button type="button" id="aiM" aria-label="মুখে বলুন">🎤</button><input aria-label="প্রশ্ন" placeholder="প্রশ্ন লিখুন" maxlength="500"><button>পাঠান</button></form></div>`);
+const $ = id => document.getElementById(id), input = $("aiF").querySelector("input"), history = [];
+let spoken = false, busy = false;
+const add = (text, me) => { const p = document.createElement("p"); p.dir = "auto"; p.className = me ? "me" : ""; p.textContent = text; $("aiL").append(p); p.scrollIntoView(); return p; };
+$("aiB").onclick = () => $("aiP").hidden = !$("aiP").hidden;
+$("aiF").onsubmit = async e => {
+  e.preventDefault();
+  const q = input.value.trim(); if (!q || busy) return;
+  busy = true; input.value = ""; add(q, true);
+  const wait = add("লিখছি…"), talk = spoken; spoken = false;
+  try {
+    const r = await fetch(URL_, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ messages: [...history, { role: "user", content: q }] }) });
+    const { answer } = await r.json(); if (!r.ok || !answer) throw 0;
+    wait.textContent = answer;
+    history.push({ role: "user", content: q }, { role: "assistant", content: answer }); history.splice(0, history.length - 6);
+    if (talk && window.speechSynthesis) {
+      const u = new SpeechSynthesisUtterance(answer);
+      u.lang = /[\u0980-\u09FF]/.test(answer) ? "bn-BD" : /[\u0600-\u06FF]/.test(answer) ? "ar-SA" : "en-US";
+      speechSynthesis.speak(u);
+    }
+  } catch { wait.textContent = "এখন উত্তর দেওয়া যাচ্ছে না। ফোন করুন: 01312040301"; }
+  busy = false;
+};
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (!SR) $("aiM").hidden = true;
+else $("aiM").onclick = () => {
+  const r = new SR(); r.lang = "bn-BD";
+  r.onresult = e => { input.value = e.results[0][0].transcript; spoken = true; $("aiF").requestSubmit(); };
+  r.start();
+};
+})();
+</script>
 </body>  
 </html>  

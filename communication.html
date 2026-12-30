@@ -18,4 +18,86 @@ input,select,textarea,button{font:inherit;width:100%;box-sizing:border-box;paddi
 <section><h2>AI সহকারীর তথ্য</h2><p>সহকারী শুধু এই তথ্য ও প্রকাশিত নোটিশ থেকে উত্তর দেবে। ভর্তি, ফি, সময়সূচি, ঠিকানা লিখুন।</p>
 <textarea id="info" rows="10"></textarea><button id="saveInfo">তথ্য সংরক্ষণ করুন</button></section>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="communication.js" type="module"></script></body></html>
+<script type="module">
+const db = supabase.createClient("https://qavublwhqiqsgpcmfyft.supabase.co", "sb_publishable_AKYAjFdlgz7r2IyjKk9GWA_-QDuDPKQ");
+const $ = id => document.getElementById(id);
+if (!(await db.auth.getSession()).data.session) { location.replace("login.html"); throw 0; }
+
+/* IP কল */
+let ua, session, students = [];
+const saved = JSON.parse(localStorage.getItem("mnq_sip") || "{}");
+["ws", "domain", "user"].forEach(k => $(k).value = saved[k] || "");
+$("connect").onclick = async () => {
+  try {
+    const { default: JsSIP } = await import("https://cdn.jsdelivr.net/npm/jssip@3.10.1/+esm");
+    localStorage.setItem("mnq_sip", JSON.stringify({ ws: $("ws").value, domain: $("domain").value, user: $("user").value }));
+    ua?.stop();
+    ua = new JsSIP.UA({ sockets: [new JsSIP.WebSocketInterface($("ws").value)], uri: `sip:${$("user").value}@${$("domain").value}`, password: $("pass").value });
+    ua.on("registered", () => $("state").textContent = "সংযুক্ত");
+    ua.on("registrationFailed", e => $("state").textContent = "সংযোগ হয়নি: " + e.cause);
+    ua.on("newRTCSession", ({ session: s, originator }) => {
+      if (session && !session.isEnded()) return s.terminate();
+      session = s;
+      const hear = pc => pc.addEventListener("track", e => $("audio").srcObject = e.streams[0]);
+      s.on("peerconnection", e => hear(e.peerconnection));
+      s.on("ended", () => $("state").textContent = "কল শেষ");
+      s.on("failed", e => $("state").textContent = "কল হয়নি: " + e.cause);
+      s.on("accepted", () => $("state").textContent = "কথা চলছে");
+      if (originator === "remote") {
+        if (confirm("ইনকামিং কল ধরবেন?")) { s.answer({ mediaConstraints: { audio: true, video: false } }); hear(s.connection); }
+        else s.terminate();
+      }
+    });
+    ua.start();
+  } catch (e) { $("state").textContent = "সংযোগ হয়নি: " + e.message; }
+};
+$("call").onclick = () => {
+  if (!ua?.isRegistered()) return alert("আগে SIP অ্যাকাউন্ট সংযোগ করুন।");
+  $("state").textContent = "কল যাচ্ছে";
+  ua.call(`sip:${$("num").value}@${$("domain").value}`, { mediaConstraints: { audio: true, video: false } });
+};
+$("hang").onclick = () => { if (session && !session.isEnded()) session.terminate(); };
+$("tel").onclick = () => location.href = "tel:" + $("num").value;
+
+const name = s => s?.name || s?.student_name || "";
+const show = () => {
+  const q = $("find").value.toLowerCase();
+  $("list").replaceChildren(new Option("শিক্ষার্থী বেছে নিন", ""), ...students.filter(s => (name(s) + s.phone).toLowerCase().includes(q)).slice(0, 50).map(s => new Option(`${name(s)} (${s.phone})`, s.phone)));
+};
+students = ((await db.from("students").select("*")).data || []).filter(s => s.phone);
+$("find").oninput = show; show();
+$("list").onchange = () => $("num").value = $("list").value;
+
+/* মেসেজ ফরম্যাট */
+const sign = "\n- মাদ্রাসা-এ নূরুল কুরআন";
+const labels = { absent: "অনুপস্থিতি", fee: "ফি বকেয়া", result: "ফলাফল", holiday: "ছুটি" };
+const read = async key => (await db.from("app_settings").select("value").eq("key", key).limit(1)).data?.[0]?.value;
+const write = async (key, value) => {
+  const r = await db.from("app_settings").upsert({ key, value }, { onConflict: "key" });
+  alert(r.error ? "সংরক্ষণ হয়নি: " + r.error.message : "সংরক্ষিত হয়েছে");
+};
+const formats = {
+  absent: "আসসালামু আলাইকুম। {name} {date} তারিখে মাদ্রাসায় অনুপস্থিত।" + sign,
+  fee: "আসসালামু আলাইকুম। {name}-এর {amount} টাকা ফি বকেয়া আছে। {date}-এর মধ্যে পরিশোধ করুন।" + sign,
+  result: "আসসালামু আলাইকুম। {name}-এর {exam} পরীক্ষার ফলাফল প্রকাশিত হয়েছে।" + sign,
+  holiday: "আসসালামু আলাইকুম। {date} তারিখে মাদ্রাসা বন্ধ থাকবে।" + sign,
+  ...await read("message_templates")
+};
+Object.entries(labels).forEach(([k, v]) => $("type").add(new Option(v, k)));
+const pick = () => $("text").value = formats[$("type").value];
+$("type").onchange = pick; pick();
+$("text").oninput = () => formats[$("type").value] = $("text").value;
+$("save").onclick = () => write("message_templates", formats);
+const filled = () => $("text").value.replace(/\{(\w+)\}/g, (m, k) =>
+  (k === "name" ? name(students.find(s => String(s.phone) === $("num").value)) : $(k)?.value) || m);
+const send = url => {
+  const msg = filled();
+  if (!$("num").value || /\{\w+\}/.test(msg)) return alert("নম্বর ও সব তথ্য পূরণ করুন।");
+  window.open(url("88" + $("num").value.replace(/\D/g, "").replace(/^88/, ""), encodeURIComponent(msg)));
+};
+$("wa").onclick = () => send((n, t) => `https://wa.me/${n}?text=${t}`);
+$("sms").onclick = () => send((n, t) => `sms:+${n}?body=${t}`);
+
+$("info").value = (await read("assistant_info"))?.text || "মাদ্রাসা-এ নূরুল কুরআন\nফোন: 01312040301\nইমেইল: madrasayenurulquran2019@gmail.com\nবিভাগ: নূরানী, নাজেরা, হিফজ\nওয়েবসাইট থেকে অনলাইনে ভর্তি আবেদন করা যায়।";
+$("saveInfo").onclick = () => write("assistant_info", { text: $("info").value });
+</script></body></html>
