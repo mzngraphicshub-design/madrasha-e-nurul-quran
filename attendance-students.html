@@ -2769,6 +2769,11 @@ async function saveAttendance(){
           Other class remains untouched.
         */
 
+        /* QR scan-এর সময় ধরে রাখা */
+        const {data:oldRows,error:oldError}=await db.from("student_attendance").select("*").eq("attendance_date",date);
+        if(oldError) throw oldError;
+        const times=new Map((oldRows||[]).filter(r=>r.check_in_at).map(r=>[String(r.student_id),r.check_in_at]));
+
         for(
             const sid of studentIds
         ){
@@ -2836,6 +2841,11 @@ async function saveAttendance(){
                 };
 
             });
+
+        rows.forEach(r=>{
+            const t=times.get(String(r.student_id));
+            if(t && r.status!=="Absent" && r.status!=="Leave") r.check_in_at=t;
+        });
 
         const {
             error:insertError
